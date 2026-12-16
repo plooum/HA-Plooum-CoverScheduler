@@ -1,0 +1,268 @@
+"""When a group of covers opens and closes, without Home Assistant (only astral, which it ships).
+
+A group has a plan for weekdays and, optionally, another for the weekend. A plan holds two
+events, `open` and `close`. An event is:
+
+- `{"type": "none"}`: nothing is done automatically;
+- `{"type": "time", "at": "HH:MM"}`: at a fixed time;
+- `{"type": "sun", "sun": "horizon" | "civil" | "nautical" | "astronomical" | "elevation",
+   "elevation": degrees (with "elevation"), "offset": minutes}`: when the sun crosses that
+  elevation, rising for `open` and setting for `close` (horizon: sunrise / sunset; civil, nautical,
+  astronomical: the end or start of the twilight, the sun 6°, 12°, 18° below the horizon).
+
+Every event also has a `position` (0 closed … 100 open; 100 to open and 0 to close by default)
+and optional bounds `not_before` / `not_after` ("HH:MM"), applied last. A group may add a random
+shift of ± `random` minutes to its events (the same all day long: the next times shown are the
+real ones).
+
+When the sun does not reach an elevation that day (no astronomical night in June at 48° N), the
+event happens when the sun comes closest to it: at solar midnight when it stays above, at solar
+noon when it stays below.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta, tzinfo
+import hashlib
+import math
+import re
+from typing import Any
+
+from astral import Observer, SunDirection, sun as astral_sun
+
+OPEN = "open"
+CLOSE = "close"
+ACTIONS = (OPEN, CLOSE)
+DEFAULT_POSITION = {OPEN: 100, CLOSE: 0}
+
+NONE = "none"
+TIME = "time"
+SUN = "sun"
+TRIGGERS = (NONE, TIME, SUN)
+
+# Sun events: the elevation of the sun's centre they stand for (horizon: astral's sunrise / sunset).
+SUN_ELEVATIONS = {"horizon": None, "civil": -6.0, "nautical": -12.0, "astronomical": -18.0, "elevation": None}
+
+WEEKDAY = "weekday"
+WEEKEND = "weekend"
+
+MAX_OFFSET = 6 * 60  # minutes
+MAX_RANDOM = 60  # minutes
+MAX_STAGGER = 120  # seconds
+
+_TIME = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+
+
+def parse_time(text: Any) -> time:
+    m = _TIME.match(text) if isinstance(text, str) else None
+    if not m:
+        raise ValueError(f"invalid time {text!r}, expected HH:MM")
+    return time(int(m.group(1)), int(m.group(2)))
+
+
+def _number(value: Any, what: str, lo: float, hi: float) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError(f"invalid {what}: {value!r}")
+    if not lo <= value <= hi:
+        raise ValueError(f"{what} out of range ({lo:g} to {hi:g}): {value!r}")
+    return value
+
+
+# ----- validation -----
+
+
+def validate_event(event: Any, action: str) -> dict[str, Any]:
+    """A clean event, with every key set."""
+    if not isinstance(event, dict):
+        raise ValueError(f"invalid {action} event {event!r}")
+    kind = event.get("type", NONE)
+    if kind not in TRIGGERS:
+        raise ValueError(f"unknown {action} trigger {kind!r}")
+    out: dict[str, Any] = {"type": kind}
+    position = event.get("position")
+    out["position"] = DEFAULT_POSITION[action] if position is None else int(_number(position, "position", 0, 100))
+    if kind == TIME:
+        out["at"] = parse_time(event.get("at")).strftime("%H:%M")
+    elif kind == SUN:
+        sun = event.get("sun", "horizon")
+        if sun not in SUN_ELEVATIONS:
+            raise ValueError(f"unknown sun event {sun!r}")
+        out["sun"] = sun
+        if sun == "elevation":
+            out["elevation"] = round(float(_number(event.get("elevation"), "sun elevation", -20, 60)), 2)
+        out["offset"] = int(_number(event.get("offset", 0) or 0, "offset", -MAX_OFFSET, MAX_OFFSET))
+    if kind != NONE:
+        for bound in ("not_before", "not_after"):
+            value = event.get(bound)
+            out[bound] = parse_time(value).strftime("%H:%M") if value else None
+        if out["not_before"] and out["not_after"] and parse_time(out["not_before"]) > parse_time(out["not_after"]):
+            raise ValueError(f"{action}: 'not before' is later than 'not after'")
+    return out
+
+
+def validate_plan(plan: Any) -> dict[str, dict[str, Any]]:
+    if not isinstance(plan, dict) or set(plan) - set(ACTIONS):
+        raise ValueError(f"invalid plan {plan!r}")
+    return {action: validate_event(plan.get(action) or {"type": NONE}, action) for action in ACTIONS}
+
+
+# ----- times -----
+
+
+def observer(latitude: float, longitude: float) -> Observer:
+    # Elevation 0: the height above the sea does not lower a house's horizon.
+    return Observer(latitude, longitude, 0.0)
+
+
+def _on_day(compute, day: date, tz: tzinfo) -> datetime:
+    """astral works on UTC dates: make sure the result falls on the local `day`."""
+    result = compute(day)
+    shift = (day - result.astimezone(tz).date()).days
+    if shift:
+        result = compute(day + timedelta(days=shift))
+    return result.astimezone(tz)
+
+
+def sun_time(sun: str, elevation: float | None, action: str, day: date, tz: tzinfo, obs: Observer) -> datetime:
+    """When the sun crosses that elevation on `day` (rising to open, setting to close)."""
+    direction = SunDirection.RISING if action == OPEN else SunDirection.SETTING
+    target = elevation if sun == "elevation" else SUN_ELEVATIONS[sun]
+
+    def compute(d: date) -> datetime:
+        if target is None:  # horizon
+            return (astral_sun.sunrise if action == OPEN else astral_sun.sunset)(obs, d, tzinfo=tz)
+        return astral_sun.time_at_elevation(obs, target, d, direction, tzinfo=tz)
+
+    try:
+        return _on_day(compute, day, tz)
+    except ValueError:
+        pass
+    # Never reached that day: when the sun comes closest to it.
+    noon = _on_day(lambda d: astral_sun.noon(obs, d, tzinfo=tz), day, tz)
+    level = -0.833 if target is None else target
+    if astral_sun.elevation(obs, noon) < level:
+        return noon  # stays below (polar night)
+    # Stays above: solar midnight, before the day's noon to open, after it to close.
+    return astral_sun.midnight(obs, day if action == OPEN else day + timedelta(days=1), tzinfo=tz).astimezone(tz)
+
+
+def sun_times(day: date, tz: tzinfo, obs: Observer) -> dict[str, str | None]:
+    """The sun's events of a day, for the card's timeline (None when not reached)."""
+    out: dict[str, str | None] = {}
+    for sun in ("astronomical", "nautical", "civil", "horizon"):
+        for action, key in ((OPEN, "dawn"), (CLOSE, "dusk")):
+            name = {"horizon": "sunrise" if action == OPEN else "sunset"}.get(sun, f"{sun}_{key}")
+            target = SUN_ELEVATIONS[sun]
+            try:
+                if target is None:
+                    fn = astral_sun.sunrise if action == OPEN else astral_sun.sunset
+                    value = _on_day(lambda d, fn=fn: fn(obs, d, tzinfo=tz), day, tz)
+                else:
+                    direction = SunDirection.RISING if action == OPEN else SunDirection.SETTING
+                    value = _on_day(
+                        lambda d, t=target, dr=direction: astral_sun.time_at_elevation(obs, t, d, dr, tzinfo=tz), day, tz
+                    )
+                out[name] = value.isoformat()
+            except ValueError:
+                out[name] = None
+    out["noon"] = _on_day(lambda d: astral_sun.noon(obs, d, tzinfo=tz), day, tz).isoformat()
+    return out
+
+
+def _local(day: date, at: time, tz: tzinfo) -> datetime:
+    return datetime.combine(day, at, tzinfo=tz)
+
+
+def jitter(group_id: str, day: date, action: str, minutes: int) -> timedelta:
+    """A random shift in [-minutes, +minutes], always the same for a group, a day and an action."""
+    if minutes <= 0:
+        return timedelta()
+    digest = hashlib.sha256(f"{group_id}/{day.isoformat()}/{action}".encode()).digest()
+    span = 2 * minutes * 60
+    return timedelta(seconds=int.from_bytes(digest[:4], "big") % (span + 1) - minutes * 60)
+
+
+def event_time(
+    event: dict[str, Any], action: str, day: date, tz: tzinfo, obs: Observer, shift: timedelta = timedelta()
+) -> datetime | None:
+    """When an event happens on `day` (None: a `none` event)."""
+    kind = event["type"]
+    if kind == NONE:
+        return None
+    if kind == TIME:
+        when = _local(day, parse_time(event["at"]), tz)
+    else:
+        when = sun_time(event["sun"], event.get("elevation"), action, day, tz, obs)
+        when += timedelta(minutes=event.get("offset") or 0)
+    when += shift
+    if event.get("not_before"):
+        when = max(when, _local(day, parse_time(event["not_before"]), tz))
+    if event.get("not_after"):
+        when = min(when, _local(day, parse_time(event["not_after"]), tz))
+    return when.replace(microsecond=0)
+
+
+def day_type(day: date) -> str:
+    return WEEKEND if day.weekday() >= 5 else WEEKDAY
+
+
+def plan_for(group: dict[str, Any], day: date) -> dict[str, dict[str, Any]]:
+    """The plan of a group on a day: its weekend plan on Saturday and Sunday if it has one."""
+    if day_type(day) == WEEKEND and group.get(WEEKEND):
+        return group[WEEKEND]
+    return group[WEEKDAY]
+
+
+@dataclass(frozen=True)
+class Event:
+    at: datetime
+    action: str
+    position: int
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"at": self.at.isoformat(), "action": self.action, "position": self.position}
+
+
+def day_events(group: dict[str, Any], day: date, tz: tzinfo, obs: Observer) -> list[Event]:
+    plan = plan_for(group, day)
+    out = []
+    for action in ACTIONS:
+        event = plan[action]
+        shift = jitter(group["id"], day, action, group.get("random") or 0)
+        when = event_time(event, action, day, tz, obs, shift)
+        if when is not None:
+            out.append(Event(when, action, event["position"]))
+    return sorted(out, key=lambda e: e.at)
+
+
+def events_between(group: dict[str, Any], start: date, end: date, tz: tzinfo, obs: Observer) -> list[Event]:
+    """Every event of the days start..end (included), in order."""
+    out: list[Event] = []
+    day = start
+    while day <= end:
+        out.extend(day_events(group, day, tz, obs))
+        day += timedelta(days=1)
+    return sorted(out, key=lambda e: e.at)
+
+
+@dataclass(frozen=True)
+class Situation:
+    last: Event | None
+    next: Event | None
+    next_open: Event | None
+    next_close: Event | None
+
+
+def situation(group: dict[str, Any], now: datetime, tz: tzinfo, obs: Observer) -> Situation:
+    """The last event before `now` (within a week) and the next ones."""
+    today = now.astimezone(tz).date()
+    events = events_between(group, today - timedelta(days=7), today + timedelta(days=8), tz, obs)
+    past = [e for e in events if e.at <= now]
+    future = [e for e in events if e.at > now]
+    return Situation(
+        past[-1] if past else None,
+        future[0] if future else None,
+        next((e for e in future if e.action == OPEN), None),
+        next((e for e in future if e.action == CLOSE), None),
+    )
