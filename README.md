@@ -6,7 +6,7 @@ Opens and closes **groups of covers** (roller shutters, blinds…) of Home Assis
 
 - A **group** drives one or more covers, a room or a floor for instance.
 - It **opens** and **closes** at a fixed time, or when the sun crosses an elevation: sunrise / sunset, the end of the civil, nautical or astronomical twilight (*pitch dark*), or any angle. An offset and bounds (*not before 07:30*, *not after 22:00*) fine-tune it.
-- Each event moves the covers to a **position** (100 to open and 0 to close by default; 50 for a half-open bedroom).
+- Each event moves the covers to a **position** (100 to open and 0 to close by default; 50 for a half-open bedroom). A cover can have its own position, such as a shutter that stops at 15 % to let the cats through.
 - The **weekend** can have its own plan.
 - A cover held by an **open door** (a French window) is not lowered: it closes when the door does.
 
@@ -53,6 +53,7 @@ data:
 - **Stagger** (seconds, per group): the covers of a group move one after the other.
 - **Doors**: a cover can be tied to door sensors (`binary_sensor`, `input_boolean`, open when *on*). While one is open, the cover is not lowered (raising it is never held back); it moves as soon as the doors close, until the next event.
 - A cover that is **unavailable** at an event moves as soon as it comes back, until the next event.
+- **Position of a cover**: optional, for the opening, the closing or both; it replaces the event's position for that cover, on weekdays and on the weekend.
 - Covers without a position open for any position above 0 and close at 0.
 - **After a restart**, an event missed by less than 30 minutes is applied; older ones are not.
 - Times follow Home Assistant's time zone.

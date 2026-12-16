@@ -78,6 +78,7 @@ _GROUP = vol.Schema(
         vol.Optional("weekday"): vol.Any(None, dict),
         vol.Optional("weekend"): vol.Any(None, dict),
         vol.Optional("doors", default=dict): {str: [str]},
+        vol.Optional("positions", default=dict): {str: {str: vol.Any(None, vol.Coerce(int))}},
         vol.Optional("stagger", default=0): vol.Coerce(int),
         vol.Optional("random", default=0): vol.Coerce(int),
     }

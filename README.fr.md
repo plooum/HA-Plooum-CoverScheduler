@@ -6,7 +6,7 @@ Ouvre et ferme des **groupes de volets** (volets roulants, stores…) de Home As
 
 - Un **groupe** pilote un ou plusieurs volets, une pièce ou un étage par exemple.
 - Il **s'ouvre** et **se ferme** à heure fixe, ou quand le soleil passe une hauteur : lever / coucher, fin du crépuscule civil, nautique ou astronomique (*nuit noire*), ou n'importe quel angle. Un décalage et des bornes (*pas avant 7 h 30*, *pas après 22 h*) affinent le tout.
-- Chaque événement amène les volets à une **position** (100 pour ouvrir et 0 pour fermer par défaut ; 50 pour une chambre entrouverte).
+- Chaque événement amène les volets à une **position** (100 pour ouvrir et 0 pour fermer par défaut ; 50 pour une chambre entrouverte). Un volet peut avoir sa propre position, comme un volet qui s'arrête à 15 % pour laisser passer les chats.
 - Le **week-end** peut avoir son propre plan.
 - Un volet retenu par une **porte ouverte** (une baie vitrée) ne descend pas : il se ferme quand la porte se ferme.
 
@@ -53,6 +53,7 @@ data:
 - **Échelonnement** (secondes, par groupe) : les volets d'un groupe bougent l'un après l'autre.
 - **Portes** : un volet peut être lié à des capteurs de porte (`binary_sensor`, `input_boolean`, ouverts quand ils sont *on*). Tant que l'un est ouvert, le volet ne descend pas (il peut toujours monter) ; il bouge dès que les portes se ferment, jusqu'au prochain événement.
 - Un volet **indisponible** à un événement bouge dès qu'il revient, jusqu'au prochain événement.
+- **Position d'un volet** : optionnelle, pour l'ouverture, la fermeture ou les deux ; elle remplace la position de l'événement pour ce volet, en semaine comme le week-end.
 - Les volets sans position s'ouvrent pour toute position au-dessus de 0 et se ferment à 0.
 - **Après un redémarrage**, un événement manqué depuis moins de 30 minutes est appliqué ; les plus anciens non.
 - Les heures suivent le fuseau horaire de Home Assistant.
