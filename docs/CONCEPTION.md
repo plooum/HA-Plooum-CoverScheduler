@@ -47,6 +47,7 @@ Hors V1 : profils (vacances, absence), capteur jours ouvrés / fériés, protect
         "close": { "type": "none", "position": 0 }
       },
       "doors": { "cover.salon": ["binary_sensor.baie_vitree"] },
+      "positions": { "cover.salon_chats": { "close": 15 } },
       "stagger": 2,
       "random": 0
     }
@@ -57,6 +58,7 @@ Hors V1 : profils (vacances, absence), capteur jours ouvrés / fériés, protect
 - `type` : `none` (rien d'automatique), `time` (`at`), `sun` (`sun` : `horizon`, `civil`, `nautical`, `astronomical`, `elevation` + `elevation` en degrés ; `offset` en minutes).
 - `weekend` à `null` : le week-end suit le plan de la semaine.
 - Un volet n'est que dans un groupe.
+- `positions` (0.2.0) : la position propre d'un volet, pour `open` et / ou `close` ; elle remplace celle de l'événement (semaine et week-end). Une action absente : la position de l'événement.
 - `stagger` : secondes entre deux volets d'un groupe (0–120). `random` : aléa ± minutes (0–60), le même pour un groupe, un jour et une action (hachage), pour que les prochaines heures affichées soient les vraies.
 
 Le stockage (`.storage/plooum_cover_scheduler`) garde aussi `last_run` : par groupe, l'heure du dernier événement appliqué, pour le rattrapage.

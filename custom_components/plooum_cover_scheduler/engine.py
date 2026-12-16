@@ -105,6 +105,11 @@ class GroupRunner:
     def doors_of(self, cover: str) -> list[str]:
         return self.group.get("doors", {}).get(cover, [])
 
+    def position_of(self, cover: str, event: Event) -> int:
+        """Where a cover goes at an event: its own position for that action, else the event's."""
+        own = self.group.get("positions", {}).get(cover, {}).get(event.action)
+        return event.position if own is None else own
+
     # ----- lifecycle -----
 
     @callback
@@ -184,7 +189,7 @@ class GroupRunner:
         if _unavailable(state):
             self._set_pending(cover, PENDING_UNAVAILABLE)  # moved when it comes back
             return
-        target = event.position
+        target = self.position_of(cover, event)
         current = _position(state)
         lowering = target < current if current is not None else target < 100
         if lowering and self._door_open(cover):
@@ -373,6 +378,19 @@ class Scheduler:
                     raise ValueError(f"a door is a binary_sensor or input_boolean entity: {entity!r}")
             if entities:
                 doors[cover] = entities
+        positions: dict[str, dict[str, int]] = {}
+        for cover, own in (group.get("positions") or {}).items():
+            if cover not in covers or not isinstance(own, dict):
+                continue  # a cover taken out of the group
+            if set(own) - set(ACTIONS):
+                raise ValueError(f"{cover}: positions are given for open and close only")
+            kept = {
+                action: int(schedule._number(own[action], "position", 0, 100))
+                for action in ACTIONS
+                if own.get(action) is not None
+            }
+            if kept:
+                positions[cover] = kept
         weekend = group.get(WEEKEND)
         return {
             "id": group.get("id") or new_id(),
@@ -382,6 +400,7 @@ class Scheduler:
             WEEKDAY: schedule.validate_plan(group.get(WEEKDAY) or {}),
             WEEKEND: schedule.validate_plan(weekend) if weekend else None,
             "doors": doors,
+            "positions": positions,
             "stagger": int(schedule._number(group.get("stagger") or 0, "stagger", 0, schedule.MAX_STAGGER)),
             "random": int(schedule._number(group.get("random") or 0, "random shift", 0, schedule.MAX_RANDOM)),
         }
