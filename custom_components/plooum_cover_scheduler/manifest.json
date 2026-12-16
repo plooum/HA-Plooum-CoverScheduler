@@ -1,0 +1,14 @@
+{
+  "domain": "plooum_cover_scheduler",
+  "name": "Plooum Cover Scheduler",
+  "codeowners": ["@plooum"],
+  "config_flow": true,
+  "dependencies": ["cover", "websocket_api"],
+  "documentation": "https://github.com/plooum/HA-Plooum-CoverScheduler",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/plooum/HA-Plooum-CoverScheduler/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}

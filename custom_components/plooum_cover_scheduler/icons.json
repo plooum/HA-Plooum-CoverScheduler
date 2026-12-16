@@ -1,0 +1,16 @@
+{
+  "entity": {
+    "switch": { "automation": { "default": "mdi:window-shutter-auto" } },
+    "sensor": {
+      "next_open": { "default": "mdi:window-shutter-open" },
+      "next_close": { "default": "mdi:window-shutter" }
+    },
+    "button": {
+      "open_now": { "default": "mdi:arrow-up-box" },
+      "close_now": { "default": "mdi:arrow-down-box" }
+    }
+  },
+  "services": {
+    "run": { "service": "mdi:window-shutter-cog" }
+  }
+}

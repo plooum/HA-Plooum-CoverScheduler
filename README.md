@@ -1,0 +1,62 @@
+# Plooum Cover Scheduler
+
+*[Version française](README.fr.md)*
+
+Opens and closes **groups of covers** (roller shutters, blinds…) of Home Assistant at a time of day or with the **sun**.
+
+- A **group** drives one or more covers, a room or a floor for instance.
+- It **opens** and **closes** at a fixed time, or when the sun crosses an elevation: sunrise / sunset, the end of the civil, nautical or astronomical twilight (*pitch dark*), or any angle. An offset and bounds (*not before 07:30*, *not after 22:00*) fine-tune it.
+- Each event moves the covers to a **position** (100 to open and 0 to close by default; 50 for a half-open bedroom).
+- The **weekend** can have its own plan.
+- A cover held by an **open door** (a French window) is not lowered: it closes when the door does.
+
+Groups are edited in the **cover schedule card** of [HA-Plooum-Cards](https://github.com/plooum/HA-Plooum-Cards) (coming soon).
+
+## Installation
+
+1. HACS → Integrations → ⋮ → Custom repositories → `https://github.com/plooum/HA-Plooum-CoverScheduler`, category *Integration*. Install **Plooum Cover Scheduler** and restart Home Assistant.
+2. Settings → Devices & services → Add integration → **Plooum Cover Scheduler**. There is nothing to set.
+
+The sun's times use the location and time zone of Home Assistant (Settings → System → General).
+
+## Entities
+
+Each group is a device with:
+
+| Entity | Role |
+| :--- | :--- |
+| `switch.<group>_automation` | turns the group's automation on or off; off, its covers are left alone. Attributes: `state` (the last event, `open` or `close`), `pending` (covers that have not moved yet, and why: `door`, `unavailable`) |
+| `sensor.<group>_next_opening` | when the group opens next (attribute `position`) |
+| `sensor.<group>_next_closing` | when the group closes next (attribute `position`) |
+| `button.<group>_open_now` / `button.<group>_close_now` | opens or closes the group now, to today's positions |
+
+## Actions
+
+| Action | Data |
+| :--- | :--- |
+| `plooum_cover_scheduler.run` | `group`: name of the group, `action`: `open` or `close` |
+
+```yaml
+# Close the ground floor when the alarm is set
+action: plooum_cover_scheduler.run
+data:
+  group: Ground floor
+  action: close
+```
+
+## How it behaves
+
+- The covers move **only at the events**. A cover moved by hand stays where it is until the next event; saving a group or turning it on moves nothing.
+- **Sun events**: opening follows the rising sun, closing the setting sun. Sunrise and sunset are when the top of the sun crosses the horizon; the twilights end (or start) when the sun is 6° (civil: lights needed), 12° (nautical) or 18° (astronomical: pitch dark) below it. When the sun does not reach the elevation that day (no astronomical night in June in northern France), the event happens when it comes closest: at solar midnight (about 01:50 in Paris in June). Set a *not after* bound to avoid that.
+- The offset (± minutes) applies to sun events, then the bounds.
+- **Random shift** (± up to 60 minutes, per group): the events move a little every day, for a lived-in house when you are away. The next times shown already include it.
+- **Stagger** (seconds, per group): the covers of a group move one after the other.
+- **Doors**: a cover can be tied to door sensors (`binary_sensor`, `input_boolean`, open when *on*). While one is open, the cover is not lowered (raising it is never held back); it moves as soon as the doors close, until the next event.
+- A cover that is **unavailable** at an event moves as soon as it comes back, until the next event.
+- Covers without a position open for any position above 0 and close at 0.
+- **After a restart**, an event missed by less than 30 minutes is applied; older ones are not.
+- Times follow Home Assistant's time zone.
+
+## Developers
+
+The card talks to the engine through the websocket API described in [docs/CONCEPTION.md](docs/CONCEPTION.md) (French). Tests: `python -m unittest discover tests` (needs `astral`, shipped with Home Assistant). The development Home Assistant of [HA-Plooum-Cards](https://github.com/plooum/HA-Plooum-Cards) links this integration from a checkout next to it and creates two test groups.

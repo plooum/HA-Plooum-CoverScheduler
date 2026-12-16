@@ -1,0 +1,443 @@
+"""The scheduler: stored groups of covers, and one runner per group that moves its covers at
+each event (open, close) and leaves them alone in between: a cover moved by hand stays where it is
+until the next event."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from datetime import datetime, timedelta
+import logging
+from typing import Any
+import uuid
+
+from homeassistant.components.cover import (
+    ATTR_CURRENT_POSITION,
+    ATTR_POSITION,
+    DOMAIN as COVER_DOMAIN,
+    CoverEntityFeature,
+)
+from homeassistant.const import (
+    ATTR_ENTITY_ID,
+    ATTR_SUPPORTED_FEATURES,
+    SERVICE_CLOSE_COVER,
+    SERVICE_OPEN_COVER,
+    SERVICE_SET_COVER_POSITION,
+    STATE_CLOSED,
+    STATE_ON,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+)
+from homeassistant.core import CALLBACK_TYPE, Event as HassEvent, EventStateChangedData, HomeAssistant, State, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import async_track_point_in_time, async_track_state_change_event
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
+
+from . import schedule
+from .const import CATCH_UP, DOMAIN, GROUP_ENTITIES, SIGNAL_GROUP_ADDED, STORAGE_KEY, STORAGE_VERSION
+from .schedule import ACTIONS, CLOSE, OPEN, WEEKDAY, WEEKEND, Event, Situation
+
+_LOGGER = logging.getLogger(__name__)
+
+# Entities that can hold a cover back from closing: open when "on".
+DOOR_DOMAINS = ("binary_sensor", "input_boolean")
+
+PENDING_UNAVAILABLE = "unavailable"
+PENDING_DOOR = "door"
+
+
+def new_id() -> str:
+    return uuid.uuid4().hex[:12]
+
+
+def _unavailable(state: State | None) -> bool:
+    return state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN)
+
+
+def _position(state: State) -> int | None:
+    """Where a cover is, 0 closed … 100 open (None: it does not say)."""
+    pos = state.attributes.get(ATTR_CURRENT_POSITION)
+    if isinstance(pos, (int, float)):
+        return int(pos)
+    if state.state == STATE_CLOSED:
+        return 0
+    return None
+
+
+def _has_position(state: State) -> bool:
+    return bool((state.attributes.get(ATTR_SUPPORTED_FEATURES) or 0) & CoverEntityFeature.SET_POSITION)
+
+
+class GroupRunner:
+    """Moves one group's covers at its events."""
+
+    def __init__(self, scheduler: Scheduler, group: dict[str, Any], last_run: datetime | None) -> None:
+        self.scheduler = scheduler
+        self.hass = scheduler.hass
+        self.group = group
+        self.last_run = last_run  # the time of the last event applied
+        self.situation = Situation(None, None, None, None)
+        self.current: Event | None = None  # the event being applied (pending covers wait for it)
+        self.pending: dict[str, str] = {}  # cover -> why it has not moved yet (unavailable, door)
+        self._unsub_timer: CALLBACK_TYPE | None = None
+        self._unsub_state: CALLBACK_TYPE | None = None
+        self._task: asyncio.Task | None = None
+
+    @property
+    def id(self) -> str:
+        return self.group["id"]
+
+    @property
+    def name(self) -> str:
+        return self.group["name"]
+
+    @property
+    def covers(self) -> list[str]:
+        return self.group["covers"]
+
+    @property
+    def enabled(self) -> bool:
+        return self.group["enabled"]
+
+    def doors_of(self, cover: str) -> list[str]:
+        return self.group.get("doors", {}).get(cover, [])
+
+    # ----- lifecycle -----
+
+    @callback
+    def start(self, catch_up: bool = False) -> None:
+        watched = list(dict.fromkeys([*self.covers, *(d for c in self.covers for d in self.doors_of(c))]))
+        if watched:
+            self._unsub_state = async_track_state_change_event(self.hass, watched, self._on_state)
+        self.arm()
+        last = self.situation.last
+        if (
+            catch_up and self.enabled and last and self.last_run
+            and self.last_run < last.at and dt_util.now() - last.at <= CATCH_UP
+        ):
+            _LOGGER.info("%s: catching up the %s of %s", self.name, last.action, last.at)
+            self.last_run = last.at
+            self.scheduler.save()
+            self.run(last)
+
+    @callback
+    def stop(self) -> None:
+        for unsub in (self._unsub_timer, self._unsub_state):
+            if unsub:
+                unsub()
+        self._unsub_timer = self._unsub_state = None
+        self._cancel_task()
+
+    def _cancel_task(self) -> None:
+        if self._task and not self._task.done():
+            self._task.cancel()
+        self._task = None
+
+    @callback
+    def arm(self) -> None:
+        """Compute the last and next events, and wait for the next one."""
+        if self._unsub_timer:
+            self._unsub_timer()
+            self._unsub_timer = None
+        self.situation = schedule.situation(self.group, dt_util.now(), *self.scheduler.place())
+        if self.enabled and self.situation.next:
+            self._unsub_timer = async_track_point_in_time(self.hass, self._on_event, self.situation.next.at)
+        self.scheduler.notify()
+
+    @callback
+    def _on_event(self, _now: datetime) -> None:
+        self._unsub_timer = None
+        event = self.situation.next
+        self.arm()
+        if event and self.enabled:
+            self.last_run = event.at
+            self.scheduler.save()
+            self.run(event)
+
+    # ----- moving the covers -----
+
+    @callback
+    def run(self, event: Event) -> None:
+        """Move every cover to the event's position, one after the other (stagger)."""
+        self._cancel_task()
+        self.current = event
+        self.pending = {}
+        _LOGGER.debug("%s: %s to %s%%", self.name, event.action, event.position)
+        self._task = self.hass.async_create_background_task(self._run(event), f"{DOMAIN} {self.name} {event.action}")
+        self.scheduler.notify()
+
+    async def _run(self, event: Event) -> None:
+        stagger = self.group.get("stagger") or 0
+        for index, cover in enumerate(self.covers):
+            if index and stagger:
+                await asyncio.sleep(stagger)
+            await self._apply(cover, event)
+
+    def _door_open(self, cover: str) -> bool:
+        return any((s := self.hass.states.get(d)) is not None and s.state == STATE_ON for d in self.doors_of(cover))
+
+    async def _apply(self, cover: str, event: Event) -> None:
+        state = self.hass.states.get(cover)
+        if _unavailable(state):
+            self._set_pending(cover, PENDING_UNAVAILABLE)  # moved when it comes back
+            return
+        target = event.position
+        current = _position(state)
+        lowering = target < current if current is not None else target < 100
+        if lowering and self._door_open(cover):
+            _LOGGER.info("%s: %s not lowered, a door is open", self.name, cover)
+            self._set_pending(cover, PENDING_DOOR)  # moved when the door closes
+            return
+        self._set_pending(cover, None)
+        if current == target:
+            return
+        if _has_position(state):
+            await self._call(SERVICE_SET_COVER_POSITION, {ATTR_ENTITY_ID: cover, ATTR_POSITION: target})
+        else:
+            await self._call(SERVICE_CLOSE_COVER if target == 0 else SERVICE_OPEN_COVER, {ATTR_ENTITY_ID: cover})
+
+    def _set_pending(self, cover: str, reason: str | None) -> None:
+        if self.pending.get(cover) == reason:
+            return
+        if reason:
+            self.pending[cover] = reason
+        else:
+            self.pending.pop(cover, None)
+        self.scheduler.notify()
+
+    async def _call(self, service: str, data: dict[str, Any]) -> None:
+        _LOGGER.debug("%s: cover.%s %s", self.name, service, data)
+        try:
+            await self.hass.services.async_call(COVER_DOMAIN, service, data, blocking=False)
+        except (HomeAssistantError, ValueError) as err:
+            _LOGGER.warning("%s: cover.%s %s failed: %s", self.name, service, data, err)
+
+    @callback
+    def _on_state(self, event: HassEvent[EventStateChangedData]) -> None:
+        if not self.pending or not self.current:
+            return
+        entity, new = event.data["entity_id"], event.data["new_state"]
+        if entity in self.pending:
+            if self.pending[entity] == PENDING_UNAVAILABLE and not _unavailable(new):
+                self.hass.async_create_task(self._apply(entity, self.current))
+            return
+        if new is None or new.state == STATE_ON:
+            return
+        for cover, reason in list(self.pending.items()):  # a door closed
+            if reason == PENDING_DOOR and entity in self.doors_of(cover):
+                self.hass.async_create_task(self._apply(cover, self.current))
+
+    @callback
+    def run_now(self, action: str) -> None:
+        """Do today's open or close now (a button, an action): the position of today's plan."""
+        event = schedule.plan_for(self.group, dt_util.now().date())[action]
+        self.run(Event(dt_util.now(), action, event["position"]))
+
+    # ----- reading -----
+
+    def status(self) -> dict[str, Any]:
+        s = self.situation
+        tz, obs = self.scheduler.place()
+        today = dt_util.now().date()
+        todays = {e.action: e.at.isoformat() for e in schedule.day_events(self.group, today, tz, obs)}
+
+        def ev(e: Event | None) -> dict[str, Any] | None:
+            return e.as_dict() if e else None
+
+        return {
+            "state": s.last.action if s.last else None,
+            "last": ev(s.last),
+            "next": ev(s.next) if self.enabled else None,
+            "next_open": ev(s.next_open) if self.enabled else None,
+            "next_close": ev(s.next_close) if self.enabled else None,
+            "today": {action: todays.get(action) for action in ACTIONS},
+            "last_run": self.last_run.isoformat() if self.last_run else None,
+            "running": ev(self.current),
+            "pending": dict(self.pending),
+        }
+
+
+class Scheduler:
+    """Stored groups; the runners."""
+
+    def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
+        self.hass = hass
+        self.entry_id = entry_id
+        self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
+        self.runners: dict[str, GroupRunner] = {}
+        self._listeners: list[Callable[[], None]] = []
+        self._started = False
+
+    def place(self):
+        """(time zone, astral observer) of the house."""
+        tz = dt_util.get_default_time_zone()
+        return tz, schedule.observer(self.hass.config.latitude, self.hass.config.longitude)
+
+    # ----- storage -----
+
+    async def async_load(self) -> None:
+        data = await self._store.async_load() or {}
+        runs = data.get("last_run", {})
+        for group in data.get("groups", []):
+            last = dt_util.parse_datetime(runs[group["id"]]) if runs.get(group["id"]) else None
+            self.runners[group["id"]] = GroupRunner(self, group, last)
+
+    @callback
+    def save(self) -> None:
+        self._store.async_delay_save(self._data_to_save, 1)
+
+    @callback
+    def _data_to_save(self) -> dict[str, Any]:
+        return {
+            **self.config(),
+            "last_run": {gid: r.last_run.isoformat() for gid, r in self.runners.items() if r.last_run},
+        }
+
+    # ----- lifecycle -----
+
+    @callback
+    def start(self) -> None:
+        self._started = True
+        for runner in self.runners.values():
+            runner.start(catch_up=True)
+
+    @callback
+    def stop(self) -> None:
+        self._started = False
+        for runner in self.runners.values():
+            runner.stop()
+
+    # ----- listeners (entities, websocket subscriptions) -----
+
+    @callback
+    def async_add_listener(self, listener: Callable[[], None]) -> Callable[[], None]:
+        self._listeners.append(listener)
+        return lambda: self._listeners.remove(listener)
+
+    @callback
+    def notify(self) -> None:
+        for listener in list(self._listeners):
+            listener()
+
+    # ----- reading -----
+
+    def config(self) -> dict[str, Any]:
+        return {"groups": [r.group for r in self.runners.values()]}
+
+    def status(self) -> dict[str, Any]:
+        return {gid: r.status() for gid, r in self.runners.items()}
+
+    def find_group(self, key: str) -> GroupRunner | None:
+        """A group from an id or a name (case-insensitive)."""
+        for runner in self.runners.values():
+            if key == runner.id or key.casefold() == runner.name.casefold():
+                return runner
+        return None
+
+    def preview(self, group: dict[str, Any], days: int) -> dict[str, Any]:
+        """The events of an unsaved group for the coming days, and the sun's times, for the card."""
+        group = self._check_group({**group, "name": group.get("name") or "preview"})
+        tz, obs = self.place()
+        start = dt_util.now().date()
+        out = []
+        for offset in range(days):
+            day = start + timedelta(days=offset)
+            events = {e.action: e.as_dict() for e in schedule.day_events(group, day, tz, obs)}
+            out.append({"date": day.isoformat(), "open": events.get(OPEN), "close": events.get(CLOSE),
+                        "sun": schedule.sun_times(day, tz, obs)})
+        return {"days": out}
+
+    # ----- changes -----
+
+    def _check_group(self, group: dict[str, Any]) -> dict[str, Any]:
+        name = str(group.get("name", "")).strip()
+        if not name:
+            raise ValueError("a group needs a name")
+        covers = list(dict.fromkeys(group.get("covers", [])))
+        for cover in covers:
+            if not isinstance(cover, str) or not cover.startswith(f"{COVER_DOMAIN}."):
+                raise ValueError(f"not a cover entity: {cover!r}")
+            other = next((r for r in self.runners.values() if r.id != group.get("id") and cover in r.covers), None)
+            if other:
+                raise ValueError(f"{cover} is already in group {other.name!r}")
+        doors: dict[str, list[str]] = {}
+        for cover, entities in (group.get("doors") or {}).items():
+            if cover not in covers:
+                continue  # a cover taken out of the group
+            entities = list(dict.fromkeys(entities or []))
+            for entity in entities:
+                if not isinstance(entity, str) or entity.split(".", 1)[0] not in DOOR_DOMAINS or "." not in entity:
+                    raise ValueError(f"a door is a binary_sensor or input_boolean entity: {entity!r}")
+            if entities:
+                doors[cover] = entities
+        weekend = group.get(WEEKEND)
+        return {
+            "id": group.get("id") or new_id(),
+            "name": name,
+            "covers": covers,
+            "enabled": bool(group.get("enabled", True)),
+            WEEKDAY: schedule.validate_plan(group.get(WEEKDAY) or {}),
+            WEEKEND: schedule.validate_plan(weekend) if weekend else None,
+            "doors": doors,
+            "stagger": int(schedule._number(group.get("stagger") or 0, "stagger", 0, schedule.MAX_STAGGER)),
+            "random": int(schedule._number(group.get("random") or 0, "random shift", 0, schedule.MAX_RANDOM)),
+        }
+
+    @callback
+    def save_group(self, group: dict[str, Any]) -> dict[str, Any]:
+        if group.get("id") and group["id"] not in self.runners:
+            raise ValueError(f"unknown group {group['id']!r}")
+        group = self._check_group(group)
+        old = self.runners.get(group["id"])
+        if old:
+            old.stop()
+            if old.name != group["name"] and (device := self._device(group["id"])):
+                dr.async_get(self.hass).async_update_device(device.id, name=group["name"])
+        # A new group starts from now: the events before it was made are not caught up.
+        runner = GroupRunner(self, group, old.last_run if old else dt_util.now())
+        self.runners[group["id"]] = runner
+        self.save()
+        if not old:
+            async_dispatcher_send(self.hass, SIGNAL_GROUP_ADDED, group["id"])
+        if self._started:
+            runner.start()
+        else:
+            self.notify()
+        return group
+
+    @callback
+    def set_enabled(self, group_id: str, enabled: bool) -> None:
+        self.save_group(dict(self._runner(group_id).group, enabled=enabled))
+
+    @callback
+    def delete_group(self, group_id: str) -> None:
+        runner = self.runners.pop(self._runner(group_id).id)
+        runner.stop()
+        registry = er.async_get(self.hass)
+        for platform, key in GROUP_ENTITIES:
+            if entity_id := registry.async_get_entity_id(platform, DOMAIN, f"{group_id}_{key}"):
+                registry.async_remove(entity_id)
+        if device := self._device(group_id):
+            dr.async_get(self.hass).async_remove_device(device.id)
+        self.save()
+        self.notify()
+
+    @callback
+    def run_now(self, group_id: str, action: str) -> None:
+        if action not in ACTIONS:
+            raise ValueError(f"unknown action {action!r}")
+        self._runner(group_id).run_now(action)
+
+    def _device(self, group_id: str) -> dr.DeviceEntry | None:
+        devices = dr.async_get(self.hass)
+        if hasattr(devices, "async_get_device_by_identifier"):  # Home Assistant 2026.x
+            return devices.async_get_device_by_identifier((DOMAIN, group_id), self.entry_id)
+        return devices.async_get_device({(DOMAIN, group_id)})
+
+    def _runner(self, group_id: str) -> GroupRunner:
+        if group_id not in self.runners:
+            raise ValueError(f"unknown group {group_id!r}")
+        return self.runners[group_id]

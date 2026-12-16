@@ -1,0 +1,15 @@
+run:
+  fields:
+    group:
+      required: true
+      example: Living room
+      selector:
+        text:
+    action:
+      required: true
+      example: close
+      selector:
+        select:
+          options:
+            - open
+            - close

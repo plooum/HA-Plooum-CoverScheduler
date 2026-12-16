@@ -1,0 +1,34 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Plooum Cover Scheduler",
+        "description": "Ouvre et ferme des groupes de volets à heure fixe ou selon le soleil. Les groupes se créent dans la carte de programmation des volets Plooum."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Plooum Cover Scheduler est déjà configuré."
+    }
+  },
+  "entity": {
+    "switch": { "automation": { "name": "Automatisme" } },
+    "sensor": {
+      "next_open": { "name": "Prochaine ouverture" },
+      "next_close": { "name": "Prochaine fermeture" }
+    },
+    "button": {
+      "open_now": { "name": "Ouvrir maintenant" },
+      "close_now": { "name": "Fermer maintenant" }
+    }
+  },
+  "services": {
+    "run": {
+      "name": "Ouvrir ou fermer un groupe",
+      "description": "Ouvre ou ferme tout de suite les volets d'un groupe, aux positions du plan du jour, sans baisser ceux dont la porte est ouverte.",
+      "fields": {
+        "group": { "name": "Groupe", "description": "Nom du groupe." },
+        "action": { "name": "Action", "description": "open (ouvrir) ou close (fermer)." }
+      }
+    }
+  }
+}

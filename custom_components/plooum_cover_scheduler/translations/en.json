@@ -1,0 +1,34 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Plooum Cover Scheduler",
+        "description": "Opens and closes groups of covers at a time or with the sun. Groups are made in the Plooum cover schedule card."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Plooum Cover Scheduler is already set up."
+    }
+  },
+  "entity": {
+    "switch": { "automation": { "name": "Automation" } },
+    "sensor": {
+      "next_open": { "name": "Next opening" },
+      "next_close": { "name": "Next closing" }
+    },
+    "button": {
+      "open_now": { "name": "Open now" },
+      "close_now": { "name": "Close now" }
+    }
+  },
+  "services": {
+    "run": {
+      "name": "Open or close a group",
+      "description": "Opens or closes a group's covers now, to the positions of today's plan, holding back the covers whose door is open.",
+      "fields": {
+        "group": { "name": "Group", "description": "Name of the group." },
+        "action": { "name": "Action", "description": "open or close." }
+      }
+    }
+  }
+}
