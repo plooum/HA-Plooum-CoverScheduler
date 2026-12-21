@@ -68,6 +68,76 @@ class Validation(unittest.TestCase):
             schedule.validate_plan({"opening": {}})
 
 
+class Extra(unittest.TestCase):
+    def test_validate(self):
+        plan = schedule.validate_plan({"extra": [{"action": "close", "type": "time", "at": "23:00"}]})
+        self.assertEqual(
+            plan["extra"],
+            [{"action": "close", "type": "time", "position": 0, "at": "23:00", "not_before": None, "not_after": None}],
+        )
+        self.assertEqual(schedule.validate_plan({})["extra"], [])
+
+    def test_rejects(self):
+        at = {"type": "time", "at": "23:00"}
+        for extra in (
+            [at],  # no action
+            [{**at, "action": "stop"}],
+            [{"action": "close", "type": "none"}],
+            [{"action": "close"}],
+            [{**at, "action": "close", "position": 150}],
+            [{**at, "action": "close"}] * (schedule.MAX_EXTRA + 1),
+            {"action": "close"},
+        ):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                schedule.validate_plan({"extra": extra})
+
+    # The cats' shutter: half-closed at nautical dusk, then closed at 23:00.
+    CATS = group({
+        "open": {"type": "time", "at": "09:30", "position": 80},
+        "close": {"type": "sun", "sun": "nautical", "position": 35},
+        "extra": [{"action": "close", "type": "time", "at": "23:00", "position": 0}],
+    })
+
+    def test_day_events(self):
+        events = schedule.day_events(self.CATS, WINTER, PARIS, OBS)
+        self.assertEqual(
+            [(e.action, hm(e.at), e.position, e.slot, e.extra) for e in events],
+            [("open", "09:30", 80, "open", False), ("close", "18:12", 35, "close", False),
+             ("close", "23:00", 0, "extra-0", True)],
+        )
+        self.assertTrue(events[2].as_dict()["extra"])
+
+    def test_situation(self):
+        evening = datetime(2026, 12, 16, 20, 0, tzinfo=PARIS)
+        s = schedule.situation(self.CATS, evening, PARIS, OBS)
+        self.assertEqual((s.last.position, hm(s.last.at)), (35, "18:12"))
+        self.assertEqual((s.next.slot, hm(s.next.at)), ("extra-0", "23:00"))
+        self.assertEqual(s.next_close, s.next)
+
+    def test_extra_open_rises_with_the_sun(self):
+        g = group({"extra": [{"action": "open", "type": "sun", "position": 30}]})
+        self.assertEqual(hm(schedule.day_events(g, WINTER, PARIS, OBS)[0].at), "08:38")
+
+    def test_own_jitter(self):
+        self.assertNotEqual(schedule.jitter("g1", WINTER, "close", 30), schedule.jitter("g1", WINTER, "extra-0", 30))
+
+
+class Moves(unittest.TestCase):
+    def test_opening_only_raises(self):
+        self.assertTrue(schedule.moves(OPEN, 0, 80))
+        self.assertFalse(schedule.moves(OPEN, 80, 80))
+        self.assertFalse(schedule.moves(OPEN, 100, 80))  # opened by hand: not lowered
+
+    def test_closing_only_lowers(self):
+        self.assertTrue(schedule.moves(CLOSE, 100, 35))
+        self.assertFalse(schedule.moves(CLOSE, 35, 35))
+        self.assertFalse(schedule.moves(CLOSE, 0, 35))  # closed by hand: not raised
+
+    def test_unknown_position_moves(self):
+        self.assertTrue(schedule.moves(OPEN, None, 100))
+        self.assertTrue(schedule.moves(CLOSE, None, 0))
+
+
 class Times(unittest.TestCase):
     def test_fixed_time(self):
         self.assertEqual(hm(when({"type": "time", "at": "07:30"}, OPEN, WINTER)), "07:30")

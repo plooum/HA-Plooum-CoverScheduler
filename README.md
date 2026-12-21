@@ -7,6 +7,7 @@ Opens and closes **groups of covers** (roller shutters, blinds…) of Home Assis
 - A **group** drives one or more covers, a room or a floor for instance.
 - It **opens** and **closes** at a fixed time, or when the sun crosses an elevation: sunrise / sunset, the end of the civil, nautical or astronomical twilight (*pitch dark*), or any angle. An offset and bounds (*not before 07:30*, *not after 22:00*) fine-tune it.
 - Each event moves the covers to a **position** (100 to open and 0 to close by default; 50 for a half-open bedroom). A cover can have its own position, such as a shutter that stops at 15 % to let the cats through.
+- **Extra events**: a plan can have more than one opening and closing, for a shutter half-closed at dusk to let the cats in, then closed at 23:00.
 - The **weekend** can have its own plan.
 - A cover held by an **open door** (a French window) is not lowered: it closes when the door does.
 
@@ -47,6 +48,8 @@ data:
 ## How it behaves
 
 - The covers move **only at the events**. A cover moved by hand stays where it is until the next event; saving a group or turning it on moves nothing.
+- **An opening never lowers a cover, a closing never raises one**: a cover already more open than the opening's position (or more closed than the closing's) stays where it is. A shutter closed by hand before a half-closing at dusk stays closed. The same goes for the *open now* / *close now* buttons and the `run` action.
+- **Extra events** (0.3.0): up to 8 per plan, each an opening or a closing with its own time or sun event, bounds and position. They follow the same rules; the own position of a cover applies to the plan's main opening and closing only. The next opening and closing sensors include them.
 - **Sun events**: opening follows the rising sun, closing the setting sun. Sunrise and sunset are when the top of the sun crosses the horizon; the twilights end (or start) when the sun is 6° (civil: lights needed), 12° (nautical) or 18° (astronomical: pitch dark) below it. When the sun does not reach the elevation that day (no astronomical night in June in northern France), the event happens when it comes closest: at solar midnight (about 01:50 in Paris in June). Set a *not after* bound to avoid that.
 - The offset (± minutes) applies to sun events, then the bounds.
 - **Random shift** (± up to 60 minutes, per group): the events move a little every day, for a lived-in house when you are away. The next times shown already include it.
