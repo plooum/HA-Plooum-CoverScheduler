@@ -36,7 +36,7 @@
       "description": "Amène tout de suite les volets aux positions d'un mode (par défaut dans un sens comme dans l'autre, en montant ou en baissant), sans baisser ceux dont la porte est ouverte. Un volet que le mode ne cite pas ne bouge pas.",
       "fields": {
         "mode": { "name": "Mode", "description": "Nom du mode." },
-        "group": { "name": "Groupe", "description": "Nom d'un groupe du mode (par défaut : tous ses groupes)." },
+        "group": { "name": "Groupe", "description": "Un ou plusieurs groupes du mode (par défaut : tous ses groupes)." },
         "direction": { "name": "Sens", "description": "open (seulement monter), close (seulement baisser) ou force (aller à la position, par défaut)." }
       }
     },
@@ -45,7 +45,7 @@
       "description": "Enregistre dans un mode les positions actuelles des volets. Sans groupe, seuls les volets que le mode cite déjà sont enregistrés (un mode entièrement vide prend tous ceux de ses groupes). Avec un groupe, les volets de ce groupe que le mode cite prennent leur position, et s'il n'en cite aucun il les prend tous. Un volet indisponible garde sa valeur.",
       "fields": {
         "mode": { "name": "Mode", "description": "Nom du mode." },
-        "group": { "name": "Groupe", "description": "Nom d'un groupe du mode (par défaut : tous ses groupes)." }
+        "group": { "name": "Groupe", "description": "Un ou plusieurs groupes du mode (par défaut : tous ses groupes)." }
       }
     }
   }

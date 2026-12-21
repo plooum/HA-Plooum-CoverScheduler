@@ -572,36 +572,40 @@ class Scheduler:
         self.notify()
 
     @callback
-    def apply_mode(self, mode_id: str, group_id: str | None = None, direction: str = FORCE) -> None:
+    def apply_mode(self, mode_id: str, group_id: str | list[str] | None = None, direction: str = FORCE) -> None:
         """Apply a mode now to the groups of its scope (or just one), staggered like an event."""
         mode = self._mode(mode_id)
         if direction not in EXTRA_ACTIONS:
             raise ValueError(f"unknown direction {direction!r}")
-        runners = self.mode_groups(mode)
-        if group_id is not None:
-            runners = [r for r in runners if r.id == self._runner(group_id).id]
-            if not runners:
-                raise ValueError(f"mode {mode['name']!r} does not apply to group {group_id!r}")
+        runners = self._scoped_runners(mode, group_id)
         for runner in runners:
             runner.run(Event(dt_util.now(), direction, 0, "mode", mode["id"]))
 
     @callback
-    def capture_mode(self, mode_id: str, group_id: str | None = None) -> dict[str, Any]:
+    def capture_mode(self, mode_id: str, group_id: str | list[str] | None = None) -> dict[str, Any]:
         """Save the current positions of the covers of the groups of a mode (or just one) in it."""
         mode = self._mode(mode_id)
-        runners = self.mode_groups(mode)
-        if group_id is not None:
-            runners = [r for r in runners if r.id == self._runner(group_id).id]
-            if not runners:
-                raise ValueError(f"mode {mode['name']!r} does not apply to group {group_id!r}")
+        runners = self._scoped_runners(mode, group_id)
         positions = dict(mode["positions"])
         # Without a group, only the covers already in the mode are saved (a completely empty mode takes all
         # those of its scope); with one, a group none of whose covers is in the mode takes them all.
-        fill = group_id is not None or not positions
+        fill = bool(group_id) or not positions
         for runner in runners:
             current = {c: _current_position(self.hass.states.get(c)) for c in runner.covers}
             positions = schedule.capture_positions(positions, runner.covers, current, fill)
         return self.save_mode({**mode, "positions": positions})
+
+    def _scoped_runners(self, mode: dict[str, Any], group_id: str | list[str] | None) -> list[GroupRunner]:
+        """The runners of a mode's scope, or only the given group(s), which must all be in that scope."""
+        runners = self.mode_groups(mode)
+        if group_id is None:
+            return runners
+        ids = [group_id] if isinstance(group_id, str) else list(group_id)
+        wanted = [self._runner(i).id for i in ids]
+        for given, runner_id in zip(ids, wanted):
+            if all(r.id != runner_id for r in runners):
+                raise ValueError(f"mode {mode['name']!r} does not apply to group {given!r}")
+        return [r for r in runners if r.id in wanted]
 
     def _mode(self, mode_id: str) -> dict[str, Any]:
         mode = next((m for m in self.modes if m["id"] == mode_id), None)
