@@ -181,6 +181,21 @@ def validate_mode(
     return {"id": mode.get("id"), "name": name, "groups": groups, "positions": positions}
 
 
+def capture_positions(
+    positions: dict[str, int], covers: Iterable[str], current: dict[str, int | None]
+) -> dict[str, int]:
+    """The positions of a mode after saving the current ones of a group's `covers` in it: the covers
+    already in the mode take their current position, and if none of them is, all of them enter. A cover
+    whose position is unknown (None) keeps its value (or stays out). Other covers are left alone."""
+    covers = list(covers)
+    out = dict(positions)
+    targets = [c for c in covers if c in out] or covers
+    for cover in targets:
+        if (pos := current.get(cover)) is not None:
+            out[cover] = int(pos)
+    return out
+
+
 def moves(action: str, current: int | None, target: int) -> bool:
     """Whether an event moves a cover: an opening only raises it, a closing only lowers it (a cover
     already as open, or as closed, as the event's position stays put), a forcing moves it whichever

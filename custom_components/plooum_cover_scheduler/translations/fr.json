@@ -39,6 +39,14 @@
         "group": { "name": "Groupe", "description": "Nom d'un groupe du mode (par défaut : tous ses groupes)." },
         "direction": { "name": "Sens", "description": "open (seulement monter), close (seulement baisser) ou force (aller à la position, par défaut)." }
       }
+    },
+    "capture_mode": {
+      "name": "Enregistrer les positions actuelles dans un mode",
+      "description": "Enregistre dans un mode les positions actuelles des volets d'un groupe : les volets que le mode cite prennent leur position, et un mode qui ne cite aucun volet du groupe les prend tous. Un volet indisponible garde sa valeur.",
+      "fields": {
+        "mode": { "name": "Mode", "description": "Nom du mode." },
+        "group": { "name": "Groupe", "description": "Nom d'un groupe du mode (par défaut : tous ses groupes)." }
+      }
     }
   }
 }

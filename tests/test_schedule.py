@@ -284,6 +284,20 @@ class Situations(unittest.TestCase):
         self.assertEqual(s, schedule.Situation(None, None, None, None))
 
 
+class CapturePositions(unittest.TestCase):
+    def test_covers_in_the_mode_are_updated(self):
+        out = schedule.capture_positions({"a": 10, "b": 20, "z": 99}, ["a", "c"], {"a": 40, "c": 70, "z": 5})
+        self.assertEqual(out, {"a": 40, "b": 20, "z": 99})  # c is not in the mode: it does not enter
+
+    def test_no_cover_of_the_group_in_the_mode(self):
+        self.assertEqual(schedule.capture_positions({"z": 99}, ["a", "c"], {"a": 40, "c": 70}), {"z": 99, "a": 40, "c": 70})
+        self.assertEqual(schedule.capture_positions({}, ["a"], {"a": 0}), {"a": 0})
+
+    def test_unknown_position_keeps_the_value(self):
+        self.assertEqual(schedule.capture_positions({"a": 10, "b": 20}, ["a", "b"], {"a": None, "b": 50}), {"a": 10, "b": 50})
+        self.assertEqual(schedule.capture_positions({}, ["a", "b"], {"a": None, "b": 50}), {"b": 50})
+
+
 class SunTimes(unittest.TestCase):
     def test_keys(self):
         t = schedule.sun_times(WINTER, PARIS, OBS)

@@ -40,6 +40,7 @@ Each mode is a device named `Mode <name>` with `button.mode_<name>_apply`, which
 | Action | Data |
 | :--- | :--- |
 | `plooum_cover_scheduler.run` | `group`: name of the group, `action`: `open` or `close` |
+| `plooum_cover_scheduler.capture_mode` | `mode`: name or id of the mode, `group` (optional): one group of the mode. Saves the current positions of the group's covers in the mode: the covers it already mentions take their position, and a mode that mentions none of them takes them all (an unavailable cover keeps its value) |
 | `plooum_cover_scheduler.apply_mode` | `mode`: name or id of the mode, `group` (optional): one group of the mode, `direction` (optional): `open`, `close` or `force` (default) |
 
 ```yaml
@@ -48,6 +49,26 @@ action: plooum_cover_scheduler.run
 data:
   group: Ground floor
   action: close
+```
+
+```yaml
+# A button card: a tap applies the "Evening" mode, a long press saves the current
+# positions of the ground floor covers in it (after a confirmation)
+type: custom:ha-plooum-button-card
+name: Evening
+tap_action:
+  action: perform-action
+  perform_action: plooum_cover_scheduler.apply_mode
+  data:
+    mode: Evening
+    group: Ground floor
+hold_action:
+  action: perform-action
+  perform_action: plooum_cover_scheduler.capture_mode
+  data:
+    mode: Evening
+    group: Ground floor
+  confirmation: true
 ```
 
 ## How it behaves

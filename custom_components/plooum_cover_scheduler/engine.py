@@ -28,6 +28,7 @@ from homeassistant.const import (
     SERVICE_SET_COVER_POSITION,
     STATE_CLOSED,
     STATE_ON,
+    STATE_OPEN,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
 )
@@ -77,6 +78,16 @@ def _position(state: State) -> int | None:
     if state.state == STATE_CLOSED:
         return 0
     return None
+
+
+def _current_position(state: State | None) -> int | None:
+    """The position to save in a mode: `current_position`, else closed 0 / open 100, else None."""
+    if _unavailable(state):
+        return None
+    pos = state.attributes.get(ATTR_CURRENT_POSITION)
+    if isinstance(pos, (int, float)):
+        return round(pos)
+    return {STATE_CLOSED: 0, STATE_OPEN: 100}.get(state.state)
 
 
 def _has_position(state: State) -> bool:
@@ -573,6 +584,21 @@ class Scheduler:
                 raise ValueError(f"mode {mode['name']!r} does not apply to group {group_id!r}")
         for runner in runners:
             runner.run(Event(dt_util.now(), direction, 0, "mode", mode["id"]))
+
+    @callback
+    def capture_mode(self, mode_id: str, group_id: str | None = None) -> dict[str, Any]:
+        """Save the current positions of the covers of the groups of a mode (or just one) in it."""
+        mode = self._mode(mode_id)
+        runners = self.mode_groups(mode)
+        if group_id is not None:
+            runners = [r for r in runners if r.id == self._runner(group_id).id]
+            if not runners:
+                raise ValueError(f"mode {mode['name']!r} does not apply to group {group_id!r}")
+        positions = dict(mode["positions"])
+        for runner in runners:
+            current = {c: _current_position(self.hass.states.get(c)) for c in runner.covers}
+            positions = schedule.capture_positions(positions, runner.covers, current)
+        return self.save_mode({**mode, "positions": positions})
 
     def _mode(self, mode_id: str) -> dict[str, Any]:
         mode = next((m for m in self.modes if m["id"] == mode_id), None)

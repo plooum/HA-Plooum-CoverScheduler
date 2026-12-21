@@ -40,6 +40,7 @@ Chaque mode est un appareil `Mode <nom>` avec `button.mode_<nom>_apply`, qui app
 | Action | Données |
 | :--- | :--- |
 | `plooum_cover_scheduler.run` | `group` : nom du groupe, `action` : `open` (ouvrir) ou `close` (fermer) |
+| `plooum_cover_scheduler.capture_mode` | `mode` : nom ou id du mode, `group` (facultatif) : un groupe du mode. Enregistre dans le mode les positions actuelles des volets du groupe : ceux qu'il cite déjà prennent leur position, et un mode qui n'en cite aucun les prend tous (un volet indisponible garde sa valeur) |
 | `plooum_cover_scheduler.apply_mode` | `mode` : nom ou id du mode, `group` (facultatif) : un groupe du mode, `direction` (facultatif) : `open`, `close` ou `force` (par défaut) |
 
 ```yaml
@@ -48,6 +49,26 @@ action: plooum_cover_scheduler.run
 data:
   group: Rez-de-chaussée
   action: close
+```
+
+```yaml
+# Une carte bouton : un toucher applique le mode « Evening », un appui long y enregistre
+# les positions actuelles des volets du rez-de-chaussée (après confirmation)
+type: custom:ha-plooum-button-card
+name: Evening
+tap_action:
+  action: perform-action
+  perform_action: plooum_cover_scheduler.apply_mode
+  data:
+    mode: Evening
+    group: Ground floor
+hold_action:
+  action: perform-action
+  perform_action: plooum_cover_scheduler.capture_mode
+  data:
+    mode: Evening
+    group: Ground floor
+  confirmation: true
 ```
 
 ## Fonctionnement

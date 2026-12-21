@@ -13,6 +13,7 @@
   },
   "services": {
     "run": { "service": "mdi:window-shutter-cog" },
-    "apply_mode": { "service": "mdi:window-shutter-settings" }
+    "apply_mode": { "service": "mdi:window-shutter-settings" },
+    "capture_mode": { "service": "mdi:content-save-cog" }
   }
 }
