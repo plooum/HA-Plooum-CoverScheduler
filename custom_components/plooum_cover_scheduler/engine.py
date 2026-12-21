@@ -1,6 +1,7 @@
 """The scheduler: stored groups of covers, and one runner per group that moves its covers at
-each event (open, close) and leaves them alone in between: a cover moved by hand stays where it is
-until the next event."""
+each event (open, close, and the extra ones) and leaves them alone in between: a cover moved by
+hand stays where it is until the next event. An opening never lowers a cover and a closing never
+raises one: a cover already more open (or more closed) than the event's position stays put."""
 
 from __future__ import annotations
 
@@ -106,7 +107,10 @@ class GroupRunner:
         return self.group.get("doors", {}).get(cover, [])
 
     def position_of(self, cover: str, event: Event) -> int:
-        """Where a cover goes at an event: its own position for that action, else the event's."""
+        """Where a cover goes at an event: its own position for that action (the plan's opening and
+        closing only, not the extra events), else the event's."""
+        if event.extra:
+            return event.position
         own = self.group.get("positions", {}).get(cover, {}).get(event.action)
         return event.position if own is None else own
 
@@ -191,6 +195,9 @@ class GroupRunner:
             return
         target = self.position_of(cover, event)
         current = _position(state)
+        if not schedule.moves(event.action, current, target):
+            self._set_pending(cover, None)  # already as open (or as closed) as that: left alone
+            return
         lowering = target < current if current is not None else target < 100
         if lowering and self._door_open(cover):
             _LOGGER.info("%s: %s not lowered, a door is open", self.name, cover)
@@ -239,7 +246,7 @@ class GroupRunner:
     def run_now(self, action: str) -> None:
         """Do today's open or close now (a button, an action): the position of today's plan."""
         event = schedule.plan_for(self.group, dt_util.now().date())[action]
-        self.run(Event(dt_util.now(), action, event["position"]))
+        self.run(Event(dt_util.now(), action, event["position"], action))
 
     # ----- reading -----
 
@@ -247,7 +254,8 @@ class GroupRunner:
         s = self.situation
         tz, obs = self.scheduler.place()
         today = dt_util.now().date()
-        todays = {e.action: e.at.isoformat() for e in schedule.day_events(self.group, today, tz, obs)}
+        today_events = schedule.day_events(self.group, today, tz, obs)
+        todays = {e.slot: e.at.isoformat() for e in today_events}
 
         def ev(e: Event | None) -> dict[str, Any] | None:
             return e.as_dict() if e else None
@@ -259,6 +267,7 @@ class GroupRunner:
             "next_open": ev(s.next_open) if self.enabled else None,
             "next_close": ev(s.next_close) if self.enabled else None,
             "today": {action: todays.get(action) for action in ACTIONS},
+            "today_events": [e.as_dict() for e in today_events],
             "last_run": self.last_run.isoformat() if self.last_run else None,
             "running": ev(self.current),
             "pending": dict(self.pending),
@@ -350,8 +359,10 @@ class Scheduler:
         out = []
         for offset in range(days):
             day = start + timedelta(days=offset)
-            events = {e.action: e.as_dict() for e in schedule.day_events(group, day, tz, obs)}
+            day_events = schedule.day_events(group, day, tz, obs)
+            events = {e.slot: e.as_dict() for e in day_events}
             out.append({"date": day.isoformat(), "open": events.get(OPEN), "close": events.get(CLOSE),
+                        "extra": [e.as_dict() for e in day_events if e.extra],
                         "sun": schedule.sun_times(day, tz, obs)})
         return {"days": out}
 

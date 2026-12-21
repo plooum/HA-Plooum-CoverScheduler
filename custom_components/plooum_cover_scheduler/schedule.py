@@ -1,7 +1,8 @@
 """When a group of covers opens and closes, without Home Assistant (only astral, which it ships).
 
 A group has a plan for weekdays and, optionally, another for the weekend. A plan holds two
-events, `open` and `close`. An event is:
+events, `open` and `close`, and a list of `extra` events (each with its own `action`, `open` or
+`close`: a shutter half-closed at dusk, then closed at 23:00). An event is:
 
 - `{"type": "none"}`: nothing is done automatically;
 - `{"type": "time", "at": "HH:MM"}`: at a fixed time;
@@ -11,7 +12,8 @@ events, `open` and `close`. An event is:
   astronomical: the end or start of the twilight, the sun 6°, 12°, 18° below the horizon).
 
 Every event also has a `position` (0 closed … 100 open; 100 to open and 0 to close by default)
-and optional bounds `not_before` / `not_after` ("HH:MM"), applied last. A group may add a random
+and optional bounds `not_before` / `not_after` ("HH:MM"), applied last. An `open` event only
+raises covers and a `close` event only lowers them (see engine.py). A group may add a random
 shift of ± `random` minutes to its events (the same all day long: the next times shown are the
 real ones).
 
@@ -50,6 +52,9 @@ WEEKEND = "weekend"
 MAX_OFFSET = 6 * 60  # minutes
 MAX_RANDOM = 60  # minutes
 MAX_STAGGER = 120  # seconds
+MAX_EXTRA = 8  # extra events in a plan
+
+EXTRA = "extra"
 
 _TIME = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
@@ -101,10 +106,35 @@ def validate_event(event: Any, action: str) -> dict[str, Any]:
     return out
 
 
-def validate_plan(plan: Any) -> dict[str, dict[str, Any]]:
-    if not isinstance(plan, dict) or set(plan) - set(ACTIONS):
+def validate_extra(event: Any) -> dict[str, Any]:
+    """A clean extra event: an `action` and a trigger (a time or the sun, never `none`)."""
+    if not isinstance(event, dict) or event.get("action") not in ACTIONS:
+        raise ValueError(f"an extra event needs an action, open or close: {event!r}")
+    action = event["action"]
+    if event.get("type", NONE) == NONE:
+        raise ValueError(f"an extra {action} event needs a time or the sun")
+    return {"action": action, **validate_event(event, action)}
+
+
+def validate_plan(plan: Any) -> dict[str, Any]:
+    if not isinstance(plan, dict) or set(plan) - {*ACTIONS, EXTRA}:
         raise ValueError(f"invalid plan {plan!r}")
-    return {action: validate_event(plan.get(action) or {"type": NONE}, action) for action in ACTIONS}
+    extra = plan.get(EXTRA) or []
+    if not isinstance(extra, list):
+        raise ValueError(f"invalid extra events {extra!r}")
+    if len(extra) > MAX_EXTRA:
+        raise ValueError(f"at most {MAX_EXTRA} extra events in a plan")
+    out: dict[str, Any] = {action: validate_event(plan.get(action) or {"type": NONE}, action) for action in ACTIONS}
+    out[EXTRA] = [validate_extra(event) for event in extra]
+    return out
+
+
+def moves(action: str, current: int | None, target: int) -> bool:
+    """Whether an event moves a cover: an opening only raises it, a closing only lowers it (a cover
+    already as open, or as closed, as the event's position stays put). Position unknown: it moves."""
+    if current is None:
+        return True
+    return current < target if action == OPEN else current > target
 
 
 # ----- times -----
@@ -175,7 +205,8 @@ def _local(day: date, at: time, tz: tzinfo) -> datetime:
 
 
 def jitter(group_id: str, day: date, action: str, minutes: int) -> timedelta:
-    """A random shift in [-minutes, +minutes], always the same for a group, a day and an action."""
+    """A random shift in [-minutes, +minutes], always the same for a group, a day and an event
+    (`action`: open, close, extra-<index>)."""
     if minutes <= 0:
         return timedelta()
     digest = hashlib.sha256(f"{group_id}/{day.isoformat()}/{action}".encode()).digest()
@@ -207,7 +238,7 @@ def day_type(day: date) -> str:
     return WEEKEND if day.weekday() >= 5 else WEEKDAY
 
 
-def plan_for(group: dict[str, Any], day: date) -> dict[str, dict[str, Any]]:
+def plan_for(group: dict[str, Any], day: date) -> dict[str, Any]:
     """The plan of a group on a day: its weekend plan on Saturday and Sunday if it has one."""
     if day_type(day) == WEEKEND and group.get(WEEKEND):
         return group[WEEKEND]
@@ -219,20 +250,26 @@ class Event:
     at: datetime
     action: str
     position: int
+    slot: str = ""  # where it comes from in the plan: "open", "close" or "extra-<index>"
+
+    @property
+    def extra(self) -> bool:
+        return self.slot.startswith(EXTRA)
 
     def as_dict(self) -> dict[str, Any]:
-        return {"at": self.at.isoformat(), "action": self.action, "position": self.position}
+        return {"at": self.at.isoformat(), "action": self.action, "position": self.position, "extra": self.extra}
 
 
 def day_events(group: dict[str, Any], day: date, tz: tzinfo, obs: Observer) -> list[Event]:
     plan = plan_for(group, day)
+    slots = [(action, action, plan[action]) for action in ACTIONS]
+    slots += [(f"{EXTRA}-{i}", e["action"], e) for i, e in enumerate(plan.get(EXTRA) or [])]
     out = []
-    for action in ACTIONS:
-        event = plan[action]
-        shift = jitter(group["id"], day, action, group.get("random") or 0)
+    for slot, action, event in slots:
+        shift = jitter(group["id"], day, slot, group.get("random") or 0)
         when = event_time(event, action, day, tz, obs, shift)
         if when is not None:
-            out.append(Event(when, action, event["position"]))
+            out.append(Event(when, action, event["position"], slot))
     return sorted(out, key=lambda e: e.at)
 
 
