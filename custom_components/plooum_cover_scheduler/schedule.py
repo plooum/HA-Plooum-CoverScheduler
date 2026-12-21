@@ -182,14 +182,14 @@ def validate_mode(
 
 
 def capture_positions(
-    positions: dict[str, int], covers: Iterable[str], current: dict[str, int | None]
+    positions: dict[str, int], covers: Iterable[str], current: dict[str, int | None], fill: bool = True
 ) -> dict[str, int]:
     """The positions of a mode after saving the current ones of a group's `covers` in it: the covers
-    already in the mode take their current position, and if none of them is, all of them enter. A cover
+    already in the mode take their current position, and if none of them is (and `fill`), all of them enter. A cover
     whose position is unknown (None) keeps its value (or stays out). Other covers are left alone."""
     covers = list(covers)
     out = dict(positions)
-    targets = [c for c in covers if c in out] or covers
+    targets = [c for c in covers if c in out] or (covers if fill else [])
     for cover in targets:
         if (pos := current.get(cover)) is not None:
             out[cover] = int(pos)

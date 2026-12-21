@@ -40,7 +40,7 @@ Each mode is a device named `Mode <name>` with `button.mode_<name>_apply`, which
 | Action | Data |
 | :--- | :--- |
 | `plooum_cover_scheduler.run` | `group`: name of the group, `action`: `open` or `close` |
-| `plooum_cover_scheduler.capture_mode` | `mode`: name or id of the mode, `group` (optional): one group of the mode. Saves the current positions of the group's covers in the mode: the covers it already mentions take their position, and a mode that mentions none of them takes them all (an unavailable cover keeps its value) |
+| `plooum_cover_scheduler.capture_mode` | `mode`: name or id of the mode, `group` (optional): one group of the mode. Saves the current positions of covers in the mode. Without `group`, only the covers the mode already mentions (a completely empty mode takes all those of its groups); with `group`, the covers of that group it already mentions, or all of them if it mentions none. An unavailable cover keeps its value |
 | `plooum_cover_scheduler.apply_mode` | `mode`: name or id of the mode, `group` (optional): one group of the mode, `direction` (optional): `open`, `close` or `force` (default) |
 
 ```yaml

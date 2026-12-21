@@ -293,6 +293,12 @@ class CapturePositions(unittest.TestCase):
         self.assertEqual(schedule.capture_positions({"z": 99}, ["a", "c"], {"a": 40, "c": 70}), {"z": 99, "a": 40, "c": 70})
         self.assertEqual(schedule.capture_positions({}, ["a"], {"a": 0}), {"a": 0})
 
+    def test_no_fill_leaves_other_groups_out(self):
+        mode, now = {"a": 10}, {"a": 40, "b": 70, "c": 5}
+        out = schedule.capture_positions(mode, ["a", "b"], now, fill=False)
+        out = schedule.capture_positions(out, ["c"], now, fill=False)  # another group: none of its covers is in the mode
+        self.assertEqual(out, {"a": 40})
+
     def test_unknown_position_keeps_the_value(self):
         self.assertEqual(schedule.capture_positions({"a": 10, "b": 20}, ["a", "b"], {"a": None, "b": 50}), {"a": 10, "b": 50})
         self.assertEqual(schedule.capture_positions({}, ["a", "b"], {"a": None, "b": 50}), {"b": 50})

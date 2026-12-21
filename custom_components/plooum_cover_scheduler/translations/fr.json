@@ -42,7 +42,7 @@
     },
     "capture_mode": {
       "name": "Enregistrer les positions actuelles dans un mode",
-      "description": "Enregistre dans un mode les positions actuelles des volets d'un groupe : les volets que le mode cite prennent leur position, et un mode qui ne cite aucun volet du groupe les prend tous. Un volet indisponible garde sa valeur.",
+      "description": "Enregistre dans un mode les positions actuelles des volets. Sans groupe, seuls les volets que le mode cite déjà sont enregistrés (un mode entièrement vide prend tous ceux de ses groupes). Avec un groupe, les volets de ce groupe que le mode cite prennent leur position, et s'il n'en cite aucun il les prend tous. Un volet indisponible garde sa valeur.",
       "fields": {
         "mode": { "name": "Mode", "description": "Nom du mode." },
         "group": { "name": "Groupe", "description": "Nom d'un groupe du mode (par défaut : tous ses groupes)." }

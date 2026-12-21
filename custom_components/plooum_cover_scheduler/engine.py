@@ -595,9 +595,12 @@ class Scheduler:
             if not runners:
                 raise ValueError(f"mode {mode['name']!r} does not apply to group {group_id!r}")
         positions = dict(mode["positions"])
+        # Without a group, only the covers already in the mode are saved (a completely empty mode takes all
+        # those of its scope); with one, a group none of whose covers is in the mode takes them all.
+        fill = group_id is not None or not positions
         for runner in runners:
             current = {c: _current_position(self.hass.states.get(c)) for c in runner.covers}
-            positions = schedule.capture_positions(positions, runner.covers, current)
+            positions = schedule.capture_positions(positions, runner.covers, current, fill)
         return self.save_mode({**mode, "positions": positions})
 
     def _mode(self, mode_id: str) -> dict[str, Any]:

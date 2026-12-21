@@ -40,7 +40,7 @@ Chaque mode est un appareil `Mode <nom>` avec `button.mode_<nom>_apply`, qui app
 | Action | Données |
 | :--- | :--- |
 | `plooum_cover_scheduler.run` | `group` : nom du groupe, `action` : `open` (ouvrir) ou `close` (fermer) |
-| `plooum_cover_scheduler.capture_mode` | `mode` : nom ou id du mode, `group` (facultatif) : un groupe du mode. Enregistre dans le mode les positions actuelles des volets du groupe : ceux qu'il cite déjà prennent leur position, et un mode qui n'en cite aucun les prend tous (un volet indisponible garde sa valeur) |
+| `plooum_cover_scheduler.capture_mode` | `mode` : nom ou id du mode, `group` (facultatif) : un groupe du mode. Enregistre dans le mode les positions actuelles des volets. Sans `group`, seulement les volets que le mode cite déjà (un mode entièrement vide prend tous ceux de ses groupes) ; avec `group`, les volets de ce groupe qu'il cite déjà, ou tous s'il n'en cite aucun. Un volet indisponible garde sa valeur |
 | `plooum_cover_scheduler.apply_mode` | `mode` : nom ou id du mode, `group` (facultatif) : un groupe du mode, `direction` (facultatif) : `open`, `close` ou `force` (par défaut) |
 
 ```yaml
