@@ -18,7 +18,8 @@
     },
     "button": {
       "open_now": { "name": "Open now" },
-      "close_now": { "name": "Close now" }
+      "close_now": { "name": "Close now" },
+      "apply": { "name": "Apply" }
     }
   },
   "services": {
@@ -28,6 +29,15 @@
       "fields": {
         "group": { "name": "Group", "description": "Name of the group." },
         "action": { "name": "Action", "description": "open or close." }
+      }
+    },
+    "apply_mode": {
+      "name": "Apply a mode",
+      "description": "Moves the covers to the positions of a mode now (by default whichever way, raising or lowering), holding back the covers whose door is open. A cover the mode does not mention stays put.",
+      "fields": {
+        "mode": { "name": "Mode", "description": "Name of the mode." },
+        "group": { "name": "Group", "description": "Name of one group of the mode (default: all its groups)." },
+        "direction": { "name": "Direction", "description": "open (only raise), close (only lower) or force (go to the position, default)." }
       }
     }
   }

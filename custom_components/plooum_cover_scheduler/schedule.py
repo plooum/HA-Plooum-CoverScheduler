@@ -11,9 +11,11 @@ events, `open` and `close`, and a list of `extra` events (each with its own `act
   elevation, rising for `open` and setting for `close` (horizon: sunrise / sunset; civil, nautical,
   astronomical: the end or start of the twilight, the sun 6°, 12°, 18° below the horizon).
 
-Every event also has a `position` (0 closed … 100 open; 100 to open and 0 to close by default)
-and optional bounds `not_before` / `not_after` ("HH:MM"), applied last. An `open` event only
-raises covers and a `close` event only lowers them (see engine.py). A group may add a random
+Every event also has a `position` (0 closed … 100 open; 100 to open and 0 to close by default),
+or a `mode` (the id of a mode, a set of cover positions that replaces `position`), and optional
+bounds `not_before` / `not_after` ("HH:MM"), applied last. An `open` event only raises covers and
+a `close` event only lowers them; an extra `force` event moves them to their position whichever
+way (with the sun, `sun_direction` says rising or setting; see engine.py). A group may add a random
 shift of ± `random` minutes to its events (the same all day long: the next times shown are the
 real ones).
 
@@ -25,6 +27,7 @@ noon when it stays below.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from collections.abc import Iterable
 from datetime import date, datetime, time, timedelta, tzinfo
 import hashlib
 import math
@@ -35,8 +38,13 @@ from astral import Observer, SunDirection, sun as astral_sun
 
 OPEN = "open"
 CLOSE = "close"
+FORCE = "force"
 ACTIONS = (OPEN, CLOSE)
-DEFAULT_POSITION = {OPEN: 100, CLOSE: 0}
+EXTRA_ACTIONS = (OPEN, CLOSE, FORCE)  # the actions of an extra event, and of applying a mode
+DEFAULT_POSITION = {OPEN: 100, CLOSE: 0, FORCE: 0}
+RISING = "rising"
+SETTING = "setting"
+SUN_DIRECTIONS = (RISING, SETTING)
 
 NONE = "none"
 TIME = "time"
@@ -53,6 +61,7 @@ MAX_OFFSET = 6 * 60  # minutes
 MAX_RANDOM = 60  # minutes
 MAX_STAGGER = 120  # seconds
 MAX_EXTRA = 8  # extra events in a plan
+MAX_MODES = 20
 
 EXTRA = "extra"
 
@@ -86,7 +95,16 @@ def validate_event(event: Any, action: str) -> dict[str, Any]:
         raise ValueError(f"unknown {action} trigger {kind!r}")
     out: dict[str, Any] = {"type": kind}
     position = event.get("position")
-    out["position"] = DEFAULT_POSITION[action] if position is None else int(_number(position, "position", 0, 100))
+    direction = event.get("sun_direction") or SETTING
+    if action == FORCE and direction not in SUN_DIRECTIONS:
+        raise ValueError(f"unknown sun direction {direction!r}")
+    if position is None:
+        position = 100 if action == FORCE and kind == SUN and direction == RISING else DEFAULT_POSITION[action]
+    out["position"] = int(_number(position, "position", 0, 100))
+    mode = event.get("mode")
+    if mode is not None and not isinstance(mode, str):
+        raise ValueError(f"invalid {action} mode {mode!r}")
+    out["mode"] = mode or None
     if kind == TIME:
         out["at"] = parse_time(event.get("at")).strftime("%H:%M")
     elif kind == SUN:
@@ -97,6 +115,8 @@ def validate_event(event: Any, action: str) -> dict[str, Any]:
         if sun == "elevation":
             out["elevation"] = round(float(_number(event.get("elevation"), "sun elevation", -20, 60)), 2)
         out["offset"] = int(_number(event.get("offset", 0) or 0, "offset", -MAX_OFFSET, MAX_OFFSET))
+        if action == FORCE:
+            out["sun_direction"] = direction
     if kind != NONE:
         for bound in ("not_before", "not_after"):
             value = event.get(bound)
@@ -108,8 +128,8 @@ def validate_event(event: Any, action: str) -> dict[str, Any]:
 
 def validate_extra(event: Any) -> dict[str, Any]:
     """A clean extra event: an `action` and a trigger (a time or the sun, never `none`)."""
-    if not isinstance(event, dict) or event.get("action") not in ACTIONS:
-        raise ValueError(f"an extra event needs an action, open or close: {event!r}")
+    if not isinstance(event, dict) or event.get("action") not in EXTRA_ACTIONS:
+        raise ValueError(f"an extra event needs an action, open, close or force: {event!r}")
     action = event["action"]
     if event.get("type", NONE) == NONE:
         raise ValueError(f"an extra {action} event needs a time or the sun")
@@ -129,11 +149,46 @@ def validate_plan(plan: Any) -> dict[str, Any]:
     return out
 
 
+def validate_mode(
+    mode: Any, group_ids: Iterable[str], covers_by_group: dict[str, list[str]], other_names: Iterable[str] = ()
+) -> dict[str, Any]:
+    """A clean mode: a name (not empty, not in `other_names`, whatever the case), its scope (`groups`:
+    None for every group, else existing group ids) and the positions of covers of that scope only."""
+    if not isinstance(mode, dict):
+        raise ValueError(f"invalid mode {mode!r}")
+    name = str(mode.get("name") or "").strip()
+    if not name:
+        raise ValueError("a mode needs a name")
+    if name.casefold() in {str(n).casefold() for n in other_names}:
+        raise ValueError(f"a mode named {name!r} already exists")
+    group_ids = list(group_ids)
+    groups = mode.get("groups")
+    if groups is not None:
+        if not isinstance(groups, list) or any(not isinstance(g, str) for g in groups):
+            raise ValueError(f"invalid mode groups {groups!r}")
+        groups = list(dict.fromkeys(groups))
+        for group in groups:
+            if group not in group_ids:
+                raise ValueError(f"unknown group {group!r}")
+    scope = group_ids if groups is None else groups
+    in_scope = {cover for g in scope for cover in covers_by_group.get(g, [])}
+    raw = mode.get("positions") or {}
+    if not isinstance(raw, dict):
+        raise ValueError(f"invalid mode positions {raw!r}")
+    positions = {
+        cover: int(_number(value, f"position of {cover}", 0, 100)) for cover, value in raw.items() if cover in in_scope
+    }
+    return {"id": mode.get("id"), "name": name, "groups": groups, "positions": positions}
+
+
 def moves(action: str, current: int | None, target: int) -> bool:
     """Whether an event moves a cover: an opening only raises it, a closing only lowers it (a cover
-    already as open, or as closed, as the event's position stays put). Position unknown: it moves."""
+    already as open, or as closed, as the event's position stays put), a forcing moves it whichever
+    way, unless it is already there. Position unknown: it moves."""
     if current is None:
         return True
+    if action == FORCE:
+        return current != target
     return current < target if action == OPEN else current > target
 
 
@@ -224,7 +279,9 @@ def event_time(
     if kind == TIME:
         when = _local(day, parse_time(event["at"]), tz)
     else:
-        when = sun_time(event["sun"], event.get("elevation"), action, day, tz, obs)
+        # An extra `force` event follows the sun upwards or downwards, as its `sun_direction` says.
+        rising = action == OPEN or (action == FORCE and event.get("sun_direction") == RISING)
+        when = sun_time(event["sun"], event.get("elevation"), OPEN if rising else CLOSE, day, tz, obs)
         when += timedelta(minutes=event.get("offset") or 0)
     when += shift
     if event.get("not_before"):
@@ -251,13 +308,15 @@ class Event:
     action: str
     position: int
     slot: str = ""  # where it comes from in the plan: "open", "close" or "extra-<index>"
+    mode: str | None = None  # the id of the mode whose positions it applies, instead of `position`
 
     @property
     def extra(self) -> bool:
         return self.slot.startswith(EXTRA)
 
     def as_dict(self) -> dict[str, Any]:
-        return {"at": self.at.isoformat(), "action": self.action, "position": self.position, "extra": self.extra}
+        return {"at": self.at.isoformat(), "action": self.action, "position": self.position, "extra": self.extra,
+                "mode": self.mode}
 
 
 def day_events(group: dict[str, Any], day: date, tz: tzinfo, obs: Observer) -> list[Event]:
@@ -269,7 +328,7 @@ def day_events(group: dict[str, Any], day: date, tz: tzinfo, obs: Observer) -> l
         shift = jitter(group["id"], day, slot, group.get("random") or 0)
         when = event_time(event, action, day, tz, obs, shift)
         if when is not None:
-            out.append(Event(when, action, event["position"], slot))
+            out.append(Event(when, action, event["position"], slot, event.get("mode")))
     return sorted(out, key=lambda e: e.at)
 
 

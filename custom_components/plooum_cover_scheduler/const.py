@@ -14,10 +14,14 @@ STORAGE_VERSION = 1
 CATCH_UP = timedelta(minutes=30)
 
 SIGNAL_GROUP_ADDED = f"{DOMAIN}_group_added"
+SIGNAL_MODE_ADDED = f"{DOMAIN}_mode_added"
 
 ATTR_GROUP = "group"
 ATTR_ACTION = "action"
+ATTR_MODE = "mode"
+ATTR_DIRECTION = "direction"
 SERVICE_RUN = "run"
+SERVICE_APPLY_MODE = "apply_mode"
 
 # (platform, unique_id suffix / translation key) of each group's entities
 GROUP_ENTITIES = (
@@ -27,3 +31,6 @@ GROUP_ENTITIES = (
     ("button", "open_now"),
     ("button", "close_now"),
 )
+
+# (platform, unique_id suffix / translation key) of each mode's entities (unique_id: mode_<id>_<key>)
+MODE_ENTITIES = (("button", "apply"),)

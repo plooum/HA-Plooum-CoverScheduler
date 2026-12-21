@@ -13,3 +13,25 @@ run:
           options:
             - open
             - close
+
+apply_mode:
+  fields:
+    mode:
+      required: true
+      example: Night
+      selector:
+        text:
+    group:
+      required: false
+      example: Living room
+      selector:
+        text:
+    direction:
+      required: false
+      default: force
+      selector:
+        select:
+          options:
+            - open
+            - close
+            - force

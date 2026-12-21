@@ -1,7 +1,9 @@
 """The scheduler: stored groups of covers, and one runner per group that moves its covers at
 each event (open, close, and the extra ones) and leaves them alone in between: a cover moved by
 hand stays where it is until the next event. An opening never lowers a cover and a closing never
-raises one: a cover already more open (or more closed) than the event's position stays put."""
+raises one: a cover already more open (or more closed) than the event's position stays put. A
+forcing (an extra `force` event, or a mode applied by hand) moves it to its position whichever way.
+Modes (sets of cover positions, shared or for some groups) are stored with the groups."""
 
 from __future__ import annotations
 
@@ -38,8 +40,17 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from . import schedule
-from .const import CATCH_UP, DOMAIN, GROUP_ENTITIES, SIGNAL_GROUP_ADDED, STORAGE_KEY, STORAGE_VERSION
-from .schedule import ACTIONS, CLOSE, OPEN, WEEKDAY, WEEKEND, Event, Situation
+from .const import (
+    CATCH_UP,
+    DOMAIN,
+    GROUP_ENTITIES,
+    MODE_ENTITIES,
+    SIGNAL_GROUP_ADDED,
+    SIGNAL_MODE_ADDED,
+    STORAGE_KEY,
+    STORAGE_VERSION,
+)
+from .schedule import ACTIONS, CLOSE, EXTRA_ACTIONS, FORCE, MAX_MODES, OPEN, WEEKDAY, WEEKEND, Event, Situation
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -106,9 +117,12 @@ class GroupRunner:
     def doors_of(self, cover: str) -> list[str]:
         return self.group.get("doors", {}).get(cover, [])
 
-    def position_of(self, cover: str, event: Event) -> int:
-        """Where a cover goes at an event: its own position for that action (the plan's opening and
+    def position_of(self, cover: str, event: Event) -> int | None:
+        """Where a cover goes at an event: its position in the event's mode (None: the mode does not
+        mention it, it stays put), else its own position for that action (the plan's opening and
         closing only, not the extra events), else the event's."""
+        if event.mode and (mode := self.scheduler.find_mode(event.mode)):
+            return mode["positions"].get(cover)
         if event.extra:
             return event.position
         own = self.group.get("positions", {}).get(cover, {}).get(event.action)
@@ -194,6 +208,9 @@ class GroupRunner:
             self._set_pending(cover, PENDING_UNAVAILABLE)  # moved when it comes back
             return
         target = self.position_of(cover, event)
+        if target is None:
+            self._set_pending(cover, None)  # not in the event's mode: left alone
+            return
         current = _position(state)
         if not schedule.moves(event.action, current, target):
             self._set_pending(cover, None)  # already as open (or as closed) as that: left alone
@@ -246,7 +263,7 @@ class GroupRunner:
     def run_now(self, action: str) -> None:
         """Do today's open or close now (a button, an action): the position of today's plan."""
         event = schedule.plan_for(self.group, dt_util.now().date())[action]
-        self.run(Event(dt_util.now(), action, event["position"], action))
+        self.run(Event(dt_util.now(), action, event["position"], action, event.get("mode")))
 
     # ----- reading -----
 
@@ -281,6 +298,7 @@ class Scheduler:
         self.hass = hass
         self.entry_id = entry_id
         self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
+        self.modes: list[dict[str, Any]] = []
         self.runners: dict[str, GroupRunner] = {}
         self._listeners: list[Callable[[], None]] = []
         self._started = False
@@ -295,6 +313,7 @@ class Scheduler:
     async def async_load(self) -> None:
         data = await self._store.async_load() or {}
         runs = data.get("last_run", {})
+        self.modes = data.get("modes", [])
         for group in data.get("groups", []):
             last = dt_util.parse_datetime(runs[group["id"]]) if runs.get(group["id"]) else None
             self.runners[group["id"]] = GroupRunner(self, group, last)
@@ -339,7 +358,7 @@ class Scheduler:
     # ----- reading -----
 
     def config(self) -> dict[str, Any]:
-        return {"groups": [r.group for r in self.runners.values()]}
+        return {"groups": [r.group for r in self.runners.values()], "modes": self.modes}
 
     def status(self) -> dict[str, Any]:
         return {gid: r.status() for gid, r in self.runners.items()}
@@ -350,6 +369,27 @@ class Scheduler:
             if key == runner.id or key.casefold() == runner.name.casefold():
                 return runner
         return None
+
+    def find_mode(self, key: str) -> dict[str, Any] | None:
+        """A mode from an id or a name (case-insensitive)."""
+        for mode in self.modes:
+            if key == mode["id"] or key.casefold() == mode["name"].casefold():
+                return mode
+        return None
+
+    def mode_groups(self, mode: dict[str, Any]) -> list[GroupRunner]:
+        """The groups a mode applies to."""
+        return [r for r in self.runners.values() if mode["groups"] is None or r.id in mode["groups"]]
+
+    def groups_using(self, mode_id: str) -> list[GroupRunner]:
+        """The groups with an event (any plan) that applies that mode."""
+        out = []
+        for runner in self.runners.values():
+            for plan in (runner.group[WEEKDAY], runner.group[WEEKEND]):
+                if plan and any(e.get("mode") == mode_id for e in _plan_events(plan)):
+                    out.append(runner)
+                    break
+        return out
 
     def preview(self, group: dict[str, Any], days: int) -> dict[str, Any]:
         """The events of an unsaved group for the coming days, and the sun's times, for the card."""
@@ -403,18 +443,38 @@ class Scheduler:
             if kept:
                 positions[cover] = kept
         weekend = group.get(WEEKEND)
+        group_id = group.get("id") or new_id()
+        plans = {WEEKDAY: schedule.validate_plan(group.get(WEEKDAY) or {}),
+                 WEEKEND: schedule.validate_plan(weekend) if weekend else None}
+        for plan in plans.values():
+            for event in _plan_events(plan) if plan else ():
+                if event["mode"]:
+                    self._check_event_mode(event["mode"], group_id, bool(group.get("id")), name)
         return {
-            "id": group.get("id") or new_id(),
+            "id": group_id,
             "name": name,
             "covers": covers,
             "enabled": bool(group.get("enabled", True)),
-            WEEKDAY: schedule.validate_plan(group.get(WEEKDAY) or {}),
-            WEEKEND: schedule.validate_plan(weekend) if weekend else None,
+            **plans,
             "doors": doors,
             "positions": positions,
             "stagger": int(schedule._number(group.get("stagger") or 0, "stagger", 0, schedule.MAX_STAGGER)),
             "random": int(schedule._number(group.get("random") or 0, "random shift", 0, schedule.MAX_RANDOM)),
         }
+
+    def _check_event_mode(self, mode_id: str, group_id: str, existing: bool, group_name: str) -> None:
+        mode = next((m for m in self.modes if m["id"] == mode_id), None)
+        if mode is None:
+            raise ValueError(f"unknown mode {mode_id!r}")
+        if mode["groups"] is not None and not (existing and group_id in mode["groups"]):
+            raise ValueError(f"mode {mode['name']!r} does not apply to group {group_name!r}")
+
+    def _clean_modes(self) -> None:
+        """After a change of groups: modes keep only the groups that exist and the covers of their scope."""
+        covers = {gid: r.covers for gid, r in self.runners.items()}
+        for mode in self.modes:
+            groups = None if mode["groups"] is None else [g for g in mode["groups"] if g in covers]
+            mode.update(schedule.validate_mode({**mode, "groups": groups}, covers, covers))
 
     @callback
     def save_group(self, group: dict[str, Any]) -> dict[str, Any]:
@@ -429,6 +489,7 @@ class Scheduler:
         # A new group starts from now: the events before it was made are not caught up.
         runner = GroupRunner(self, group, old.last_run if old else dt_util.now())
         self.runners[group["id"]] = runner
+        self._clean_modes()
         self.save()
         if not old:
             async_dispatcher_send(self.hass, SIGNAL_GROUP_ADDED, group["id"])
@@ -452,8 +513,72 @@ class Scheduler:
                 registry.async_remove(entity_id)
         if device := self._device(group_id):
             dr.async_get(self.hass).async_remove_device(device.id)
+        self._clean_modes()
         self.save()
         self.notify()
+
+    # ----- modes -----
+
+    @callback
+    def save_mode(self, mode: dict[str, Any]) -> dict[str, Any]:
+        old = self.find_mode(mode["id"]) if mode.get("id") else None
+        if mode.get("id") and old is None:
+            raise ValueError(f"unknown mode {mode['id']!r}")
+        if old is None and len(self.modes) >= MAX_MODES:
+            raise ValueError(f"at most {MAX_MODES} modes")
+        covers = {gid: r.covers for gid, r in self.runners.items()}
+        others = [m["name"] for m in self.modes if m is not old]
+        clean = schedule.validate_mode(mode, covers, covers, others)
+        clean["id"] = old["id"] if old else new_id()
+        if old:
+            lost = [r for r in self.groups_using(clean["id"]) if r not in self.mode_groups(clean)]
+            if lost:
+                raise ValueError(f"mode {clean['name']!r} is used by group {', '.join(repr(r.name) for r in lost)}")
+            self.modes[self.modes.index(old)] = clean
+            if old["name"] != clean["name"] and (device := self._device(f"mode_{clean['id']}")):
+                dr.async_get(self.hass).async_update_device(device.id, name=f"Mode {clean['name']}")
+        else:
+            self.modes.append(clean)
+        self.save()
+        if not old:
+            async_dispatcher_send(self.hass, SIGNAL_MODE_ADDED, clean["id"])
+        self.notify()
+        return clean
+
+    @callback
+    def delete_mode(self, mode_id: str) -> None:
+        mode = self._mode(mode_id)
+        if users := self.groups_using(mode_id):
+            raise ValueError(f"mode {mode['name']!r} is used by group {', '.join(repr(r.name) for r in users)}")
+        self.modes.remove(mode)
+        registry = er.async_get(self.hass)
+        for platform, key in MODE_ENTITIES:
+            if entity_id := registry.async_get_entity_id(platform, DOMAIN, f"mode_{mode_id}_{key}"):
+                registry.async_remove(entity_id)
+        if device := self._device(f"mode_{mode_id}"):
+            dr.async_get(self.hass).async_remove_device(device.id)
+        self.save()
+        self.notify()
+
+    @callback
+    def apply_mode(self, mode_id: str, group_id: str | None = None, direction: str = FORCE) -> None:
+        """Apply a mode now to the groups of its scope (or just one), staggered like an event."""
+        mode = self._mode(mode_id)
+        if direction not in EXTRA_ACTIONS:
+            raise ValueError(f"unknown direction {direction!r}")
+        runners = self.mode_groups(mode)
+        if group_id is not None:
+            runners = [r for r in runners if r.id == self._runner(group_id).id]
+            if not runners:
+                raise ValueError(f"mode {mode['name']!r} does not apply to group {group_id!r}")
+        for runner in runners:
+            runner.run(Event(dt_util.now(), direction, 0, "mode", mode["id"]))
+
+    def _mode(self, mode_id: str) -> dict[str, Any]:
+        mode = next((m for m in self.modes if m["id"] == mode_id), None)
+        if mode is None:
+            raise ValueError(f"unknown mode {mode_id!r}")
+        return mode
 
     @callback
     def run_now(self, group_id: str, action: str) -> None:
@@ -471,3 +596,7 @@ class Scheduler:
         if group_id not in self.runners:
             raise ValueError(f"unknown group {group_id!r}")
         return self.runners[group_id]
+
+
+def _plan_events(plan: dict[str, Any]) -> list[dict[str, Any]]:
+    return [plan[OPEN], plan[CLOSE], *plan.get("extra", [])]

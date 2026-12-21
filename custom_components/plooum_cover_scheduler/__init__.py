@@ -20,9 +20,9 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.typing import ConfigType
 
 from . import websocket
-from .const import ATTR_ACTION, ATTR_GROUP, DOMAIN, SERVICE_RUN
+from .const import ATTR_ACTION, ATTR_DIRECTION, ATTR_GROUP, ATTR_MODE, DOMAIN, SERVICE_APPLY_MODE, SERVICE_RUN
 from .engine import Scheduler
-from .schedule import ACTIONS
+from .schedule import ACTIONS, EXTRA_ACTIONS, FORCE
 
 PLATFORMS = [Platform.BUTTON, Platform.SENSOR, Platform.SWITCH]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -52,6 +52,35 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         SERVICE_RUN,
         run,
         vol.Schema({vol.Required(ATTR_GROUP): cv.string, vol.Required(ATTR_ACTION): vol.In(ACTIONS)}),
+    )
+
+    async def apply_mode(call: ServiceCall) -> None:
+        scheduler = get_scheduler(hass)
+        mode = scheduler.find_mode(call.data[ATTR_MODE])
+        if mode is None:
+            raise ServiceValidationError(f"Unknown mode: {call.data[ATTR_MODE]}")
+        group_id = None
+        if key := call.data.get(ATTR_GROUP):
+            runner = scheduler.find_group(key)
+            if runner is None:
+                raise ServiceValidationError(f"Unknown group: {key}")
+            group_id = runner.id
+        try:
+            scheduler.apply_mode(mode["id"], group_id, call.data[ATTR_DIRECTION])
+        except ValueError as err:
+            raise ServiceValidationError(str(err)) from err
+
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_APPLY_MODE,
+        apply_mode,
+        vol.Schema(
+            {
+                vol.Required(ATTR_MODE): cv.string,
+                vol.Optional(ATTR_GROUP): cv.string,
+                vol.Optional(ATTR_DIRECTION, default=FORCE): vol.In(EXTRA_ACTIONS),
+            }
+        ),
     )
     return True
 

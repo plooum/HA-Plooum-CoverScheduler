@@ -44,9 +44,9 @@ def group(weekday: dict, weekend: dict | None = None, **extra) -> dict:
 
 class Validation(unittest.TestCase):
     def test_defaults(self):
-        self.assertEqual(schedule.validate_event({}, OPEN), {"type": "none", "position": 100})
+        self.assertEqual(schedule.validate_event({}, OPEN), {"type": "none", "position": 100, "mode": None})
         e = schedule.validate_event({"type": "sun"}, CLOSE)
-        self.assertEqual(e, {"type": "sun", "position": 0, "sun": "horizon", "offset": 0, "not_before": None, "not_after": None})
+        self.assertEqual(e, {"type": "sun", "position": 0, "mode": None, "sun": "horizon", "offset": 0, "not_before": None, "not_after": None})
 
     def test_rejects(self):
         for event in (
@@ -73,7 +73,7 @@ class Extra(unittest.TestCase):
         plan = schedule.validate_plan({"extra": [{"action": "close", "type": "time", "at": "23:00"}]})
         self.assertEqual(
             plan["extra"],
-            [{"action": "close", "type": "time", "position": 0, "at": "23:00", "not_before": None, "not_after": None}],
+            [{"action": "close", "type": "time", "position": 0, "mode": None, "at": "23:00", "not_before": None, "not_after": None}],
         )
         self.assertEqual(schedule.validate_plan({})["extra"], [])
 
@@ -118,11 +118,57 @@ class Extra(unittest.TestCase):
         g = group({"extra": [{"action": "open", "type": "sun", "position": 30}]})
         self.assertEqual(hm(schedule.day_events(g, WINTER, PARIS, OBS)[0].at), "08:38")
 
+    def test_force_follows_the_sun_direction(self):
+        rising = group({"extra": [{"action": "force", "type": "sun", "sun_direction": "rising", "position": 30}]})
+        self.assertEqual(hm(schedule.day_events(rising, WINTER, PARIS, OBS)[0].at), "08:38")
+        setting = group({"extra": [{"action": "force", "type": "sun", "position": 30}]})  # setting by default
+        e = schedule.day_events(setting, WINTER, PARIS, OBS)[0]
+        self.assertEqual((e.action, hm(e.at)), ("force", "16:53"))
+        self.assertNotEqual(schedule.situation(setting, datetime(2026, 12, 16, 12, 0, tzinfo=PARIS), PARIS, OBS).next, None)
+        self.assertIsNone(schedule.situation(setting, datetime(2026, 12, 16, 12, 0, tzinfo=PARIS), PARIS, OBS).next_open)
+
+    def test_mode_on_an_event(self):
+        g = group({"open": {"type": "time", "at": "07:00", "mode": "m1"}})
+        self.assertEqual(schedule.day_events(g, WINTER, PARIS, OBS)[0].as_dict()["mode"], "m1")
+
     def test_own_jitter(self):
         self.assertNotEqual(schedule.jitter("g1", WINTER, "close", 30), schedule.jitter("g1", WINTER, "extra-0", 30))
 
 
+class Modes(unittest.TestCase):
+    COVERS = {"g1": ["cover.a", "cover.b"], "g2": ["cover.c"]}
+
+    def mode(self, **kw):
+        return schedule.validate_mode({"name": "Night", **kw}, self.COVERS, self.COVERS)
+
+    def test_shared_mode_keeps_covers_of_any_group(self):
+        m = self.mode(groups=None, positions={"cover.a": 0, "cover.c": 35, "cover.z": 10})
+        self.assertEqual(m["groups"], None)
+        self.assertEqual(m["positions"], {"cover.a": 0, "cover.c": 35})
+
+    def test_scoped_mode_drops_covers_out_of_scope(self):
+        m = self.mode(groups=["g1"], positions={"cover.a": 0, "cover.c": 35})
+        self.assertEqual((m["groups"], m["positions"]), (["g1"], {"cover.a": 0}))
+        self.assertEqual(self.mode(groups=[], positions={"cover.a": 0})["positions"], {})
+
+    def test_rejects(self):
+        for mode, others in (
+            ({"name": "  "}, ()),
+            ({"name": "night"}, ["Night"]),
+            ({"name": "x", "groups": ["nope"]}, ()),
+            ({"name": "x", "positions": {"cover.a": 120}}, ()),
+        ):
+            with self.subTest(mode=mode), self.assertRaises(ValueError):
+                schedule.validate_mode(mode, self.COVERS, self.COVERS, others)
+
+
 class Moves(unittest.TestCase):
+    def test_forcing_goes_both_ways(self):
+        self.assertTrue(schedule.moves(schedule.FORCE, 0, 80))
+        self.assertTrue(schedule.moves(schedule.FORCE, 100, 80))
+        self.assertFalse(schedule.moves(schedule.FORCE, 80, 80))
+        self.assertTrue(schedule.moves(schedule.FORCE, None, 80))
+
     def test_opening_only_raises(self):
         self.assertTrue(schedule.moves(OPEN, 0, 80))
         self.assertFalse(schedule.moves(OPEN, 80, 80))
