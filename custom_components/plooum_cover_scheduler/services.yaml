@@ -23,9 +23,12 @@ apply_mode:
         text:
     group:
       required: false
-      example: Living room
+      example:
+        - Living room
+        - Kitchen
       selector:
         text:
+          multiple: true
     direction:
       required: false
       default: force
@@ -45,6 +48,9 @@ capture_mode:
         text:
     group:
       required: false
-      example: Living room
+      example:
+        - Living room
+        - Kitchen
       selector:
         text:
+          multiple: true

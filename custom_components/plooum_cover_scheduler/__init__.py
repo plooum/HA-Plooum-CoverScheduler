@@ -46,6 +46,18 @@ def get_scheduler(hass: HomeAssistant) -> Scheduler:
     raise ServiceValidationError("Plooum Cover Scheduler is not set up")
 
 
+def _resolve_groups(scheduler: Scheduler, keys: list[str] | None) -> list[str] | None:
+    """Group ids for the names or ids given (duplicates dropped); None when there are none."""
+    ids: list[str] = []
+    for key in keys or []:
+        runner = scheduler.find_group(key)
+        if runner is None:
+            raise ServiceValidationError(f"Unknown group: {key}")
+        if runner.id not in ids:
+            ids.append(runner.id)
+    return ids or None
+
+
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     websocket.async_register(hass)
 
@@ -68,12 +80,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         mode = scheduler.find_mode(call.data[ATTR_MODE])
         if mode is None:
             raise ServiceValidationError(f"Unknown mode: {call.data[ATTR_MODE]}")
-        group_id = None
-        if key := call.data.get(ATTR_GROUP):
-            runner = scheduler.find_group(key)
-            if runner is None:
-                raise ServiceValidationError(f"Unknown group: {key}")
-            group_id = runner.id
+        group_id = _resolve_groups(scheduler, call.data.get(ATTR_GROUP))
         try:
             scheduler.apply_mode(mode["id"], group_id, call.data[ATTR_DIRECTION])
         except ValueError as err:
@@ -86,7 +93,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         vol.Schema(
             {
                 vol.Required(ATTR_MODE): cv.string,
-                vol.Optional(ATTR_GROUP): cv.string,
+                vol.Optional(ATTR_GROUP): vol.All(cv.ensure_list, [cv.string]),
                 vol.Optional(ATTR_DIRECTION, default=FORCE): vol.In(EXTRA_ACTIONS),
             }
         ),
@@ -97,12 +104,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         mode = scheduler.find_mode(call.data[ATTR_MODE])
         if mode is None:
             raise ServiceValidationError(f"Unknown mode: {call.data[ATTR_MODE]}")
-        group_id = None
-        if key := call.data.get(ATTR_GROUP):
-            runner = scheduler.find_group(key)
-            if runner is None:
-                raise ServiceValidationError(f"Unknown group: {key}")
-            group_id = runner.id
+        group_id = _resolve_groups(scheduler, call.data.get(ATTR_GROUP))
         try:
             scheduler.capture_mode(mode["id"], group_id)
         except ValueError as err:
@@ -112,7 +114,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         DOMAIN,
         SERVICE_CAPTURE_MODE,
         capture_mode,
-        vol.Schema({vol.Required(ATTR_MODE): cv.string, vol.Optional(ATTR_GROUP): cv.string}),
+        vol.Schema({vol.Required(ATTR_MODE): cv.string, vol.Optional(ATTR_GROUP): vol.All(cv.ensure_list, [cv.string])}),
     )
     return True
 

@@ -40,8 +40,8 @@ Each mode is a device named `Mode <name>` with `button.mode_<name>_apply`, which
 | Action | Data |
 | :--- | :--- |
 | `plooum_cover_scheduler.run` | `group`: name of the group, `action`: `open` or `close` |
-| `plooum_cover_scheduler.capture_mode` | `mode`: name or id of the mode, `group` (optional): one group of the mode. Saves the current positions of covers in the mode. Without `group`, only the covers the mode already mentions (a completely empty mode takes all those of its groups); with `group`, the covers of that group it already mentions, or all of them if it mentions none. An unavailable cover keeps its value |
-| `plooum_cover_scheduler.apply_mode` | `mode`: name or id of the mode, `group` (optional): one group of the mode, `direction` (optional): `open`, `close` or `force` (default) |
+| `plooum_cover_scheduler.capture_mode` | `mode`: name or id of the mode, `group` (optional): one group of the mode, or a list of them. Saves the current positions of covers in the mode. Without `group`, only the covers the mode already mentions (a completely empty mode takes all those of its groups); with `group`, the covers of those groups it already mentions, or all of them if it mentions none. An unavailable cover keeps its value |
+| `plooum_cover_scheduler.apply_mode` | `mode`: name or id of the mode, `group` (optional): one group of the mode, or a list of them, `direction` (optional): `open`, `close` or `force` (default) |
 
 ```yaml
 # Close the ground floor when the alarm is set
@@ -53,7 +53,7 @@ data:
 
 ```yaml
 # A button card: a tap applies the "Evening" mode, a long press saves the current
-# positions of the ground floor covers in it (after a confirmation)
+# positions of the ground floor and bedroom covers in it (after a confirmation)
 type: custom:ha-plooum-button-card
 name: Evening
 tap_action:
@@ -61,13 +61,17 @@ tap_action:
   perform_action: plooum_cover_scheduler.apply_mode
   data:
     mode: Evening
-    group: Ground floor
+    group:
+      - Ground floor
+      - Bedroom
 hold_action:
   action: perform-action
   perform_action: plooum_cover_scheduler.capture_mode
   data:
     mode: Evening
-    group: Ground floor
+    group:
+      - Ground floor
+      - Bedroom
   confirmation: true
 ```
 
