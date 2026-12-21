@@ -35,3 +35,16 @@ apply_mode:
             - open
             - close
             - force
+
+capture_mode:
+  fields:
+    mode:
+      required: true
+      example: Evening
+      selector:
+        text:
+    group:
+      required: false
+      example: Living room
+      selector:
+        text:

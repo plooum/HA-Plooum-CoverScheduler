@@ -39,6 +39,14 @@
         "group": { "name": "Group", "description": "Name of one group of the mode (default: all its groups)." },
         "direction": { "name": "Direction", "description": "open (only raise), close (only lower) or force (go to the position, default)." }
       }
+    },
+    "capture_mode": {
+      "name": "Save current positions in a mode",
+      "description": "Saves the current positions of covers in a mode. Without a group, only the covers the mode already mentions are saved (a completely empty mode takes all those of its groups). With a group, the covers of that group the mode already mentions take their position, and if it mentions none of them it takes them all. A cover that is unavailable keeps its value.",
+      "fields": {
+        "mode": { "name": "Mode", "description": "Name of the mode." },
+        "group": { "name": "Group", "description": "Name of one group of the mode (default: all its groups)." }
+      }
     }
   }
 }

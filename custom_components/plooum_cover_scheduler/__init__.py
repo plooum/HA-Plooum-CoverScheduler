@@ -20,7 +20,16 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.typing import ConfigType
 
 from . import websocket
-from .const import ATTR_ACTION, ATTR_DIRECTION, ATTR_GROUP, ATTR_MODE, DOMAIN, SERVICE_APPLY_MODE, SERVICE_RUN
+from .const import (
+    ATTR_ACTION,
+    ATTR_DIRECTION,
+    ATTR_GROUP,
+    ATTR_MODE,
+    DOMAIN,
+    SERVICE_APPLY_MODE,
+    SERVICE_CAPTURE_MODE,
+    SERVICE_RUN,
+)
 from .engine import Scheduler
 from .schedule import ACTIONS, EXTRA_ACTIONS, FORCE
 
@@ -81,6 +90,29 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
                 vol.Optional(ATTR_DIRECTION, default=FORCE): vol.In(EXTRA_ACTIONS),
             }
         ),
+    )
+
+    async def capture_mode(call: ServiceCall) -> None:
+        scheduler = get_scheduler(hass)
+        mode = scheduler.find_mode(call.data[ATTR_MODE])
+        if mode is None:
+            raise ServiceValidationError(f"Unknown mode: {call.data[ATTR_MODE]}")
+        group_id = None
+        if key := call.data.get(ATTR_GROUP):
+            runner = scheduler.find_group(key)
+            if runner is None:
+                raise ServiceValidationError(f"Unknown group: {key}")
+            group_id = runner.id
+        try:
+            scheduler.capture_mode(mode["id"], group_id)
+        except ValueError as err:
+            raise ServiceValidationError(str(err)) from err
+
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_CAPTURE_MODE,
+        capture_mode,
+        vol.Schema({vol.Required(ATTR_MODE): cv.string, vol.Optional(ATTR_GROUP): cv.string}),
     )
     return True
 

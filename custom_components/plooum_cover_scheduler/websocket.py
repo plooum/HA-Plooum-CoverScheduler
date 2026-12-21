@@ -19,7 +19,7 @@ PREFIX = f"{DOMAIN}/"
 @callback
 def async_register(hass: HomeAssistant) -> None:
     for command in (ws_get, ws_subscribe, ws_save_group, ws_delete_group, ws_run, ws_preview, ws_save_mode,
-                    ws_delete_mode, ws_apply_mode):
+                    ws_delete_mode, ws_apply_mode, ws_capture_mode):
         websocket_api.async_register_command(hass, command)
 
 
@@ -152,3 +152,15 @@ def ws_delete_mode(hass: HomeAssistant, connection: websocket_api.ActiveConnecti
 @callback
 def ws_apply_mode(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
     _run(connection, msg, lambda: _scheduler(hass).apply_mode(msg["mode_id"], msg.get("group_id"), msg["direction"]))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): PREFIX + "mode/capture",
+        vol.Required("mode_id"): str,
+        vol.Optional("group_id"): vol.Any(None, str),
+    }
+)
+@callback
+def ws_capture_mode(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    _run(connection, msg, lambda: _scheduler(hass).capture_mode(msg["mode_id"], msg.get("group_id")))

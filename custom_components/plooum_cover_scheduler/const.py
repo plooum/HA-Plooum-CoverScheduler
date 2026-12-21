@@ -22,6 +22,7 @@ ATTR_MODE = "mode"
 ATTR_DIRECTION = "direction"
 SERVICE_RUN = "run"
 SERVICE_APPLY_MODE = "apply_mode"
+SERVICE_CAPTURE_MODE = "capture_mode"
 
 # (platform, unique_id suffix / translation key) of each group's entities
 GROUP_ENTITIES = (
