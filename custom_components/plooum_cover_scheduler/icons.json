@@ -7,10 +7,12 @@
     },
     "button": {
       "open_now": { "default": "mdi:arrow-up-box" },
-      "close_now": { "default": "mdi:arrow-down-box" }
+      "close_now": { "default": "mdi:arrow-down-box" },
+      "apply": { "default": "mdi:window-shutter-settings" }
     }
   },
   "services": {
-    "run": { "service": "mdi:window-shutter-cog" }
+    "run": { "service": "mdi:window-shutter-cog" },
+    "apply_mode": { "service": "mdi:window-shutter-settings" }
   }
 }

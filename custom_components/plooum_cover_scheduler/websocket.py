@@ -11,14 +11,15 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 
 from .const import DOMAIN
-from .schedule import ACTIONS
+from .schedule import ACTIONS, EXTRA_ACTIONS, FORCE
 
 PREFIX = f"{DOMAIN}/"
 
 
 @callback
 def async_register(hass: HomeAssistant) -> None:
-    for command in (ws_get, ws_subscribe, ws_save_group, ws_delete_group, ws_run, ws_preview):
+    for command in (ws_get, ws_subscribe, ws_save_group, ws_delete_group, ws_run, ws_preview, ws_save_mode,
+                    ws_delete_mode, ws_apply_mode):
         websocket_api.async_register_command(hass, command)
 
 
@@ -115,3 +116,39 @@ def ws_run(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg:
 @callback
 def ws_preview(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
     _run(connection, msg, lambda: _scheduler(hass).preview(msg["group"], msg["days"]))
+
+
+# A mode is checked by schedule.validate_mode (groups: None = every group).
+_MODE = vol.Schema(
+    {
+        vol.Optional("id"): vol.Any(None, str),
+        vol.Required("name"): str,
+        vol.Optional("groups", default=None): vol.Any(None, [str]),
+        vol.Optional("positions", default=dict): {str: vol.Any(int, float)},
+    }
+)
+
+
+@websocket_api.websocket_command({vol.Required("type"): PREFIX + "mode/save", vol.Required("mode"): _MODE})
+@callback
+def ws_save_mode(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    _run(connection, msg, lambda: _scheduler(hass).save_mode(msg["mode"]))
+
+
+@websocket_api.websocket_command({vol.Required("type"): PREFIX + "mode/delete", vol.Required("mode_id"): str})
+@callback
+def ws_delete_mode(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    _run(connection, msg, lambda: _scheduler(hass).delete_mode(msg["mode_id"]))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): PREFIX + "mode/apply",
+        vol.Required("mode_id"): str,
+        vol.Optional("group_id"): vol.Any(None, str),
+        vol.Optional("direction", default=FORCE): vol.In(EXTRA_ACTIONS),
+    }
+)
+@callback
+def ws_apply_mode(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    _run(connection, msg, lambda: _scheduler(hass).apply_mode(msg["mode_id"], msg.get("group_id"), msg["direction"]))

@@ -18,7 +18,8 @@
     },
     "button": {
       "open_now": { "name": "Ouvrir maintenant" },
-      "close_now": { "name": "Fermer maintenant" }
+      "close_now": { "name": "Fermer maintenant" },
+      "apply": { "name": "Appliquer" }
     }
   },
   "services": {
@@ -28,6 +29,15 @@
       "fields": {
         "group": { "name": "Groupe", "description": "Nom du groupe." },
         "action": { "name": "Action", "description": "open (ouvrir) ou close (fermer)." }
+      }
+    },
+    "apply_mode": {
+      "name": "Appliquer un mode",
+      "description": "Amène tout de suite les volets aux positions d'un mode (par défaut dans un sens comme dans l'autre, en montant ou en baissant), sans baisser ceux dont la porte est ouverte. Un volet que le mode ne cite pas ne bouge pas.",
+      "fields": {
+        "mode": { "name": "Mode", "description": "Nom du mode." },
+        "group": { "name": "Groupe", "description": "Nom d'un groupe du mode (par défaut : tous ses groupes)." },
+        "direction": { "name": "Sens", "description": "open (seulement monter), close (seulement baisser) ou force (aller à la position, par défaut)." }
       }
     }
   }

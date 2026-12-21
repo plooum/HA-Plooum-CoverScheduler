@@ -28,6 +28,8 @@ Hors V1 : profils (vacances, absence), capteur jours ouvrés / fériés, protect
 | Plan | plan | l'ouverture et la fermeture d'un type de jour, et ses événements en plus |
 | Événement | event | une ouverture ou une fermeture : déclencheur, position, bornes |
 | Événement en plus | extra event | un événement de plus dans un plan, avec son `action` (`open` / `close`) |
+| Mode | mode | un ensemble nommé de positions de volets, partagé par tous les groupes ou par certains, appliqué par un événement ou à la main |
+| Forcer | force | amener un volet à sa position quel que soit le sens (monter ou baisser) |
 | En attente | pending | un volet qui n'a pas encore suivi l'événement en cours (porte ouverte, indisponible) |
 
 ## Modèle
@@ -56,12 +58,18 @@ Hors V1 : profils (vacances, absence), capteur jours ouvrés / fériés, protect
       "stagger": 2,
       "random": 0
     }
+  ],
+  "modes": [
+    { "id": "a1b2c3d4e5f6", "name": "Nuit", "groups": null, "positions": { "cover.salon": 0, "cover.chats": 35 } }
   ]
 }
 ```
 
 - `type` : `none` (rien d'automatique), `time` (`at`), `sun` (`sun` : `horizon`, `civil`, `nautical`, `astronomical`, `elevation` + `elevation` en degrés ; `offset` en minutes).
 - `extra` (0.3.0) : les événements en plus du plan, 8 au plus ; chacun a une `action` (`open` : soleil montant ; `close` : soleil descendant) et un déclencheur `time` ou `sun` (jamais `none`). Absent : aucun. La position propre d'un volet (`positions`) ne s'y applique pas.
+- `extra[].action` (0.4.0) : aussi `force` (le volet va à la position quel que soit le sens) ; avec le soleil, `sun_direction` : `rising` | `setting` (défaut). `open` = soleil montant, `close` = descendant.
+- `mode` (0.4.0) : sur tout événement, l'id d'un mode ou `null`. Avec un mode, `position` est gardée mais ignorée. À l'enregistrement d'un groupe, le mode doit exister et sa portée contenir le groupe (un groupe nouveau ne vise que des modes `groups: null`).
+- `modes[]` (0.4.0) : `name` non vide et unique (casse ignorée), 20 au plus ; `groups` : `null` = tous les groupes (même créés plus tard), sinon une liste d'ids de groupes (vide permise : ne s'applique à rien) ; `positions` : `{volet: 0..100}`, limitées aux volets des groupes de la portée (les autres sont retirés sans erreur). Quand un groupe perd un volet, le volet sort des modes ; quand il est supprimé, son id sort des `groups`. Validation pure : `schedule.validate_mode`.
 - `weekend` à `null` : le week-end suit le plan de la semaine.
 - Un volet n'est que dans un groupe.
 - `positions` (0.2.0) : la position propre d'un volet, pour `open` et / ou `close` ; elle remplace celle de l'événement (semaine et week-end). Une action absente : la position de l'événement.
@@ -80,6 +88,8 @@ Le stockage (`.storage/plooum_cover_scheduler`) garde aussi `last_run` : par gro
 
 - Un minuteur par groupe sur le prochain événement ; à son heure, le groupe applique la position à chaque volet (échelonné), puis réarme.
 - **Sens** (0.3.0, décision du 2026-12-21) : une ouverture ne baisse jamais un volet, une fermeture ne le monte jamais (`schedule.moves`). Un volet déjà plus ouvert (ou plus fermé) que la position visée n'est pas commandé ; position inconnue : il l'est. Boutons et action `run` compris.
+- **Forcer** (0.4.0, décision du 2026-12-21) : trois sens, `open`, `close`, `force` ; `force` bouge dès que la position diffère (`schedule.moves`). Exécuter un mode à la main (bouton, action, `mode/apply`) force par défaut ; les portes retiennent un volet qui descendrait, quel que soit le sens. Un volet absent du mode n'est pas bougé ni mis en attente. `next_open` / `next_close` ne comptent que `open` / `close`.
+- **Modes** : supprimer un mode utilisé par un événement, ou le retirer d'un groupe qui l'utilise, est refusé (l'erreur nomme les groupes). Un appareil `Mode <nom>` (identifiant `mode_<id>`) avec un bouton `apply` par mode, créé, renommé et supprimé avec lui. `Scheduler.apply_mode(mode_id, group_id=None, direction="force")` échelonne chaque groupe de la portée comme un événement, sans toucher à `last_run`. Action `plooum_cover_scheduler.apply_mode` (`mode`, `group`, `direction`).
 - Un volet n'est commandé que s'il n'est pas déjà à la position (`set_cover_position` s'il sait le faire, sinon `open_cover` / `close_cover`).
 - **Porte** : si la position visée est plus basse que l'actuelle et qu'une porte liée est `on`, le volet passe en attente (`door`) et bouge quand la porte passe à autre chose que `on`. Un capteur de porte indisponible ne retient pas.
 - **Indisponible** : en attente (`unavailable`), bouge à son retour.
@@ -91,11 +101,14 @@ Le stockage (`.storage/plooum_cover_scheduler`) garde aussi `last_run` : par gro
 
 | Type | Paramètres | Résultat |
 | :--- | :--- | :--- |
-| `plooum_cover_scheduler/get` | — | `{config, status}` |
+| `plooum_cover_scheduler/get` | — | `{config, status}` (`config` : `{groups, modes}`) |
 | `plooum_cover_scheduler/subscribe` | — | événements `{config, status}` à chaque changement |
 | `plooum_cover_scheduler/group/save` | `group` (sans `id` : création) | le groupe nettoyé |
 | `plooum_cover_scheduler/group/delete` | `group_id` | — |
 | `plooum_cover_scheduler/group/run` | `group_id`, `action` (`open` / `close`) | — |
+| `plooum_cover_scheduler/mode/save` | `mode` (sans `id` : création) | le mode nettoyé ; refusé si la nouvelle portée exclut un groupe dont un événement l'utilise |
+| `plooum_cover_scheduler/mode/delete` | `mode_id` | — ; refusé (erreur qui nomme les groupes) si un événement l'utilise |
+| `plooum_cover_scheduler/mode/apply` | `mode_id`, `group_id` (facultatif), `direction` (`open` / `close` / `force`, défaut `force`) | — |
 | `plooum_cover_scheduler/preview` | `group` (non enregistré), `days` (1–31, 7) | `{days: [{date, open, close, extra, sun}]}` (`extra` : liste) : les événements des jours à venir et les heures du soleil (`sunrise`, `sunset`, `civil_dawn`, `civil_dusk`, `nautical_*`, `astronomical_*`, `noon`), pour la frise de la carte |
 
-`status[group_id]` : `state` (dernier événement), `last`, `next`, `next_open`, `next_close` (`{at, action, position, extra}`, `null` si le groupe est coupé ; événements en plus compris), `today` (`{open, close}` : heures du jour de l'ouverture et de la fermeture principales), `today_events` (tous les événements du jour, en plus compris, dans l'ordre), `last_run`, `running` (l'événement en cours d'application), `pending` (`{volet: "door" | "unavailable"}`).
+`status[group_id]` : `state` (dernier événement), `last`, `next`, `next_open`, `next_close` (`{at, action, position, extra, mode}`, `null` si le groupe est coupé ; événements en plus compris), `today` (`{open, close}` : heures du jour de l'ouverture et de la fermeture principales), `today_events` (tous les événements du jour, en plus compris, dans l'ordre), `last_run`, `running` (l'événement en cours d'application), `pending` (`{volet: "door" | "unavailable"}`).
