@@ -11,7 +11,7 @@
     }
   },
   "entity": {
-    "switch": { "automation": { "name": "Automation" } },
+    "switch": { "automation": { "name": "Automation" }, "away": { "name": "Away" } },
     "sensor": {
       "next_open": { "name": "Next opening" },
       "next_close": { "name": "Next closing" }
@@ -42,7 +42,7 @@
     },
     "capture_mode": {
       "name": "Save current positions in a mode",
-      "description": "Saves the current positions of covers in a mode. Without a group, only the covers the mode already mentions are saved (a completely empty mode takes all those of its groups). With a group, the covers of that group the mode already mentions take their position, and if it mentions none of them it takes them all. A cover that is unavailable keeps its value.",
+      "description": "Saves the current positions of covers in a mode. Without a group, only the covers the mode already mentions are saved (a completely empty mode takes all those of its groups). With a group, the covers of that group the mode already mentions take their position, and if it mentions none of them it takes them all. A cover that is unavailable keeps its value. While away, they go to the mode's away version if it has one.",
       "fields": {
         "mode": { "name": "Mode", "description": "Name of the mode." },
         "group": { "name": "Group", "description": "One or more groups of the mode (default: all its groups)." }

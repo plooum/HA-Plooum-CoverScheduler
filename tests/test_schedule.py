@@ -162,6 +162,43 @@ class Modes(unittest.TestCase):
                 schedule.validate_mode(mode, self.COVERS, self.COVERS, others)
 
 
+class Away(unittest.TestCase):
+    COVERS = {"g1": ["cover.a", "cover.b"], "g2": ["cover.c"]}
+
+    def mode(self, **kwargs):
+        return schedule.validate_mode({"name": "Night", "positions": {"cover.a": 0}, **kwargs}, self.COVERS, self.COVERS)
+
+    def test_no_away_version(self):
+        mode = self.mode()
+        self.assertIsNone(mode["away_positions"])
+        self.assertEqual(schedule.positions_key(mode, True), "positions")
+
+    def test_away_version(self):
+        mode = self.mode(away_positions={"cover.a": 30, "cover.b": 10})
+        self.assertEqual(mode["away_positions"], {"cover.a": 30, "cover.b": 10})
+        self.assertEqual(schedule.positions_key(mode, True), "away_positions")
+        self.assertEqual(schedule.positions_key(mode, False), "positions")
+
+    def test_empty_away_version_moves_nothing(self):
+        mode = self.mode(away_positions={})
+        self.assertEqual(mode[schedule.positions_key(mode, True)], {})
+
+    def test_covers_out_of_scope_are_dropped(self):
+        self.assertEqual(self.mode(groups=["g1"], away_positions={"cover.a": 5, "cover.c": 5})["away_positions"], {"cover.a": 5})
+
+    def test_rejects(self):
+        for away in ([], {"cover.a": 101}):
+            with self.assertRaises(ValueError):
+                self.mode(away_positions=away)
+
+    def test_still_placed(self):
+        self.assertTrue(schedule.still_placed({}, "a", 40))  # never dealt with
+        self.assertTrue(schedule.still_placed({"a": 40}, "a", 42))  # roughly where it was told to go
+        self.assertTrue(schedule.still_placed({"a": 40}, "a", None))
+        self.assertFalse(schedule.still_placed({"a": 40}, "a", 60))  # moved by hand
+        self.assertFalse(schedule.still_placed({"a": None}, "a", 40))  # already moved by hand at the event
+
+
 class Moves(unittest.TestCase):
     def test_forcing_goes_both_ways(self):
         self.assertTrue(schedule.moves(schedule.FORCE, 0, 80))

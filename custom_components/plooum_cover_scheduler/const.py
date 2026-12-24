@@ -16,6 +16,9 @@ CATCH_UP = timedelta(minutes=30)
 SIGNAL_GROUP_ADDED = f"{DOMAIN}_group_added"
 SIGNAL_MODE_ADDED = f"{DOMAIN}_mode_added"
 
+# The device of the house-wide entities (the away switch).
+HOUSE_ID = "house"
+
 ATTR_GROUP = "group"
 ATTR_ACTION = "action"
 ATTR_MODE = "mode"

@@ -9,6 +9,7 @@ Opens and closes **groups of covers** (roller shutters, blinds…) of Home Assis
 - Each event moves the covers to a **position** (100 to open and 0 to close by default; 50 for a half-open bedroom). A cover can have its own position, such as a shutter that stops at 15 % to let the cats through.
 - **Extra events**: a plan can have more than one opening and closing, for a shutter half-closed at dusk to let the cats in, then closed at 23:00.
 - **Modes** (0.4.0): a named set of cover positions (*Night*, *Away*…), shared by every group or only by some. An event can apply a mode instead of a position, and a mode can be applied by hand.
+- **Away** (0.7.0): a mode can have a second set of positions for when nobody is home. One switch for the whole house moves the covers from one version to the other.
 - An extra event can also **force**: it moves the covers to its position whichever way, raising or lowering.
 - The **weekend** can have its own plan.
 - A cover held by an **open door** (a French window) is not lowered: it closes when the door does.
@@ -34,6 +35,20 @@ Each group is a device with:
 | `button.<group>_open_now` / `button.<group>_close_now` | opens or closes the group now, to today's positions |
 
 Each mode is a device named `Mode <name>` with `button.mode_<name>_apply`, which applies the mode (forcing).
+
+The house has a `Cover scheduler` device with one switch, `switch.cover_scheduler_away` (its id follows Home Assistant's language when it is created): on while nobody is home.
+
+```yaml
+# Away as soon as everybody left
+triggers:
+  - trigger: state
+    entity_id: zone.home
+    to: "0"
+actions:
+  - action: switch.turn_on
+    target:
+      entity_id: switch.cover_scheduler_away
+```
 
 ## Actions
 
@@ -82,6 +97,7 @@ hold_action:
 - **Extra events** (0.3.0): up to 8 per plan, each an opening or a closing with its own time or sun event, bounds and position. They follow the same rules; the own position of a cover applies to the plan's main opening and closing only. The next opening and closing sensors include them.
 - **Forcing** (0.4.0): an extra `force` event, and a mode applied by hand (button, action, default direction), move a cover to its position whichever way. With the sun, a `force` event has a `sun_direction`, `rising` or `setting` (default). Next opening / closing sensors count only `open` and `close` events.
 - **Modes** (0.4.0): up to 20, each with a unique name and positions for the covers of its groups; a cover a mode does not mention is not moved by it. An event with a mode ignores its own position. A mode cannot be deleted, nor taken away from a group, while an event of that group applies it. When a group loses a cover or is deleted, modes forget it. Doors hold back a cover that would be lowered, forced or not.
+- **Away** (0.7.0): while away is on, everything that applies a mode (an event, the button, the action) uses its away version if it has one, else its standard one. A cover the away version does not mention is not moved by it. Turning away on or off moves the covers at once to the other version of the last mode applied to their group, whichever way, doors respected; not those moved by hand since (more than 3 % from where the scheduler left them), nor the groups whose automation is off or whose last event was a plain position. Saving a mode moves nothing. `capture_mode` saves in the version in force. Away and the last mode applied survive a restart.
 - **Sun events**: opening follows the rising sun, closing the setting sun. Sunrise and sunset are when the top of the sun crosses the horizon; the twilights end (or start) when the sun is 6° (civil: lights needed), 12° (nautical) or 18° (astronomical: pitch dark) below it. When the sun does not reach the elevation that day (no astronomical night in June in northern France), the event happens when it comes closest: at solar midnight (about 01:50 in Paris in June). Set a *not after* bound to avoid that.
 - The offset (± minutes) applies to sun events, then the bounds.
 - **Random shift** (± up to 60 minutes, per group): the events move a little every day, for a lived-in house when you are away. The next times shown already include it.
