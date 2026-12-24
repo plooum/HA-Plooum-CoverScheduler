@@ -1,6 +1,6 @@
 {
   "entity": {
-    "switch": { "automation": { "default": "mdi:window-shutter-auto" } },
+    "switch": { "automation": { "default": "mdi:window-shutter-auto" }, "away": { "default": "mdi:home-export-outline" } },
     "sensor": {
       "next_open": { "default": "mdi:window-shutter-open" },
       "next_close": { "default": "mdi:window-shutter" }

@@ -11,7 +11,7 @@
     }
   },
   "entity": {
-    "switch": { "automation": { "name": "Automatisme" } },
+    "switch": { "automation": { "name": "Automatisme" }, "away": { "name": "Absent" } },
     "sensor": {
       "next_open": { "name": "Prochaine ouverture" },
       "next_close": { "name": "Prochaine fermeture" }
@@ -42,7 +42,7 @@
     },
     "capture_mode": {
       "name": "Enregistrer les positions actuelles dans un mode",
-      "description": "Enregistre dans un mode les positions actuelles des volets. Sans groupe, seuls les volets que le mode cite déjà sont enregistrés (un mode entièrement vide prend tous ceux de ses groupes). Avec un groupe, les volets de ce groupe que le mode cite prennent leur position, et s'il n'en cite aucun il les prend tous. Un volet indisponible garde sa valeur.",
+      "description": "Enregistre dans un mode les positions actuelles des volets. Sans groupe, seuls les volets que le mode cite déjà sont enregistrés (un mode entièrement vide prend tous ceux de ses groupes). Avec un groupe, les volets de ce groupe que le mode cite prennent leur position, et s'il n'en cite aucun il les prend tous. Un volet indisponible garde sa valeur. Quand Absent est actif, elles vont dans la version Absent du mode s'il en a une.",
       "fields": {
         "mode": { "name": "Mode", "description": "Nom du mode." },
         "group": { "name": "Groupe", "description": "Un ou plusieurs groupes du mode (par défaut : tous ses groupes)." }

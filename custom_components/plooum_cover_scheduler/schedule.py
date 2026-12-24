@@ -62,6 +62,7 @@ MAX_RANDOM = 60  # minutes
 MAX_STAGGER = 120  # seconds
 MAX_EXTRA = 8  # extra events in a plan
 MAX_MODES = 20
+PLACED_TOLERANCE = 3  # %: covers do not always stop exactly where they are told to
 
 EXTRA = "extra"
 
@@ -153,7 +154,8 @@ def validate_mode(
     mode: Any, group_ids: Iterable[str], covers_by_group: dict[str, list[str]], other_names: Iterable[str] = ()
 ) -> dict[str, Any]:
     """A clean mode: a name (not empty, not in `other_names`, whatever the case), its scope (`groups`:
-    None for every group, else existing group ids) and the positions of covers of that scope only."""
+    None for every group, else existing group ids) and the positions of covers of that scope only.
+    `away_positions` is its optional version for when nobody is home (None: the same all the time)."""
     if not isinstance(mode, dict):
         raise ValueError(f"invalid mode {mode!r}")
     name = str(mode.get("name") or "").strip()
@@ -172,13 +174,38 @@ def validate_mode(
                 raise ValueError(f"unknown group {group!r}")
     scope = group_ids if groups is None else groups
     in_scope = {cover for g in scope for cover in covers_by_group.get(g, [])}
-    raw = mode.get("positions") or {}
-    if not isinstance(raw, dict):
-        raise ValueError(f"invalid mode positions {raw!r}")
-    positions = {
-        cover: int(_number(value, f"position of {cover}", 0, 100)) for cover, value in raw.items() if cover in in_scope
+
+    def clean(raw: Any) -> dict[str, int]:
+        if not isinstance(raw, dict):
+            raise ValueError(f"invalid mode positions {raw!r}")
+        return {
+            cover: int(_number(value, f"position of {cover}", 0, 100))
+            for cover, value in raw.items()
+            if cover in in_scope
+        }
+
+    away = mode.get("away_positions")
+    return {
+        "id": mode.get("id"),
+        "name": name,
+        "groups": groups,
+        "positions": clean(mode.get("positions") or {}),
+        "away_positions": None if away is None else clean(away),
     }
-    return {"id": mode.get("id"), "name": name, "groups": groups, "positions": positions}
+
+
+def positions_key(mode: dict[str, Any], away: bool) -> str:
+    """The version of a mode in force: its away one when away, if it has one, else the standard one."""
+    return "away_positions" if away and mode.get("away_positions") is not None else "positions"
+
+
+def still_placed(placed: dict[str, int | None], cover: str, current: int | None) -> bool:
+    """Whether a cover is still where the engine left it (`placed`), and not moved by hand since. A
+    cover the engine never dealt with counts as such; None: it was found somewhere else and left there."""
+    if cover not in placed:
+        return True
+    left = placed[cover]
+    return left is not None and (current is None or abs(current - left) <= PLACED_TOLERANCE)
 
 
 def capture_positions(

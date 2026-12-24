@@ -3,7 +3,9 @@ each event (open, close, and the extra ones) and leaves them alone in between: a
 hand stays where it is until the next event. An opening never lowers a cover and a closing never
 raises one: a cover already more open (or more closed) than the event's position stays put. A
 forcing (an extra `force` event, or a mode applied by hand) moves it to its position whichever way.
-Modes (sets of cover positions, shared or for some groups) are stored with the groups."""
+Modes (sets of cover positions, shared or for some groups) are stored with the groups. A mode may
+have a second set of positions, used while the house is `away`; turning away on or off moves the
+covers from one version of the mode in place to the other, except those moved by hand since."""
 
 from __future__ import annotations
 
@@ -27,8 +29,10 @@ from homeassistant.const import (
     SERVICE_OPEN_COVER,
     SERVICE_SET_COVER_POSITION,
     STATE_CLOSED,
+    STATE_CLOSING,
     STATE_ON,
     STATE_OPEN,
+    STATE_OPENING,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
 )
@@ -97,7 +101,13 @@ def _has_position(state: State) -> bool:
 class GroupRunner:
     """Moves one group's covers at its events."""
 
-    def __init__(self, scheduler: Scheduler, group: dict[str, Any], last_run: datetime | None) -> None:
+    def __init__(
+        self,
+        scheduler: Scheduler,
+        group: dict[str, Any],
+        last_run: datetime | None,
+        applied: dict[str, Any] | None = None,
+    ) -> None:
         self.scheduler = scheduler
         self.hass = scheduler.hass
         self.group = group
@@ -105,6 +115,11 @@ class GroupRunner:
         self.situation = Situation(None, None, None, None)
         self.current: Event | None = None  # the event being applied (pending covers wait for it)
         self.pending: dict[str, str] = {}  # cover -> why it has not moved yet (unavailable, door)
+        applied = applied or {}
+        self.mode_id: str | None = applied.get("mode")  # the mode in place: the last event's, if it had one
+        # Where the engine left each cover (None: found somewhere else, and left there).
+        self.placed: dict[str, int | None] = {c: p for c, p in applied.get("placed", {}).items() if c in group["covers"]}
+        self._waiting: set[str] = set()  # covers the staggered run has not reached yet
         self._unsub_timer: CALLBACK_TYPE | None = None
         self._unsub_state: CALLBACK_TYPE | None = None
         self._task: asyncio.Task | None = None
@@ -133,7 +148,7 @@ class GroupRunner:
         mention it, it stays put), else its own position for that action (the plan's opening and
         closing only, not the extra events), else the event's."""
         if event.mode and (mode := self.scheduler.find_mode(event.mode)):
-            return mode["positions"].get(cover)
+            return self.scheduler.mode_positions(mode).get(cover)
         if event.extra:
             return event.position
         own = self.group.get("positions", {}).get(cover, {}).get(event.action)
@@ -193,22 +208,56 @@ class GroupRunner:
 
     # ----- moving the covers -----
 
+    def applied(self) -> dict[str, Any]:
+        """What is stored to know, after a restart, the mode in place and the covers moved by hand."""
+        return {"mode": self.mode_id, "placed": dict(self.placed)}
+
     @callback
-    def run(self, event: Event) -> None:
-        """Move every cover to the event's position, one after the other (stagger)."""
+    def run(self, event: Event, covers: list[str] | None = None) -> None:
+        """Move every cover (or just some) to the event's position, one after the other (stagger)."""
         self._cancel_task()
+        covers = self.covers if covers is None else covers
         self.current = event
         self.pending = {}
+        self.mode_id = event.mode
+        self._waiting = set(covers)
+        self.scheduler.save()
         _LOGGER.debug("%s: %s to %s%%", self.name, event.action, event.position)
-        self._task = self.hass.async_create_background_task(self._run(event), f"{DOMAIN} {self.name} {event.action}")
+        self._task = self.hass.async_create_background_task(self._run(event, covers), f"{DOMAIN} {self.name} {event.action}")
         self.scheduler.notify()
 
-    async def _run(self, event: Event) -> None:
+    async def _run(self, event: Event, covers: list[str]) -> None:
         stagger = self.group.get("stagger") or 0
-        for index, cover in enumerate(self.covers):
+        for index, cover in enumerate(covers):
             if index and stagger:
                 await asyncio.sleep(stagger)
+            self._waiting.discard(cover)
             await self._apply(cover, event)
+
+    @callback
+    def switch_version(self) -> None:
+        """Away was just turned on or off: move the covers to the other version of the mode in place.
+        Covers moved by hand since the engine placed them stay put, and so does a group whose
+        automation is off, or whose last event had no mode."""
+        mode = next((m for m in self.scheduler.modes if m["id"] == self.mode_id), None)
+        if not self.enabled or mode is None or mode.get("away_positions") is None:
+            return
+        positions = self.scheduler.mode_positions(mode)
+        covers = [c for c in self.covers if c in positions and self._follows(c)]
+        self.run(Event(dt_util.now(), FORCE, 0, "mode", mode["id"]), covers)
+
+    def _follows(self, cover: str) -> bool:
+        if cover in self._waiting or cover in self.pending:
+            return True  # the last event has not moved it yet
+        state = self.hass.states.get(cover)
+        if _unavailable(state) or state.state in (STATE_OPENING, STATE_CLOSING):
+            return self.placed.get(cover, 0) is not None  # on its way, or judged by where it was left
+        return schedule.still_placed(self.placed, cover, _current_position(state))
+
+    def _place(self, cover: str, position: int | None) -> None:
+        if cover not in self.placed or self.placed[cover] != position:
+            self.placed[cover] = position
+            self.scheduler.save()
 
     def _door_open(self, cover: str) -> bool:
         return any((s := self.hass.states.get(d)) is not None and s.state == STATE_ON for d in self.doors_of(cover))
@@ -223,7 +272,13 @@ class GroupRunner:
             self._set_pending(cover, None)  # not in the event's mode: left alone
             return
         current = _position(state)
+        if event.action == FORCE and state.state in (STATE_OPENING, STATE_CLOSING):
+            current = None  # on its way somewhere else, even if it is passing the target right now
         if not schedule.moves(event.action, current, target):
+            if current == target:
+                self._place(cover, target)
+            elif cover not in self.placed or not schedule.still_placed(self.placed, cover, current):
+                self._place(cover, None)
             self._set_pending(cover, None)  # already as open (or as closed) as that: left alone
             return
         lowering = target < current if current is not None else target < 100
@@ -232,6 +287,8 @@ class GroupRunner:
             self._set_pending(cover, PENDING_DOOR)  # moved when the door closes
             return
         self._set_pending(cover, None)
+        # A cover without positions only opens or closes.
+        self._place(cover, target if _has_position(state) else 100 if target else 0)
         if current == target:
             return
         if _has_position(state):
@@ -310,6 +367,7 @@ class Scheduler:
         self.entry_id = entry_id
         self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
         self.modes: list[dict[str, Any]] = []
+        self.away = False  # nobody home: the modes use their away version, when they have one
         self.runners: dict[str, GroupRunner] = {}
         self._listeners: list[Callable[[], None]] = []
         self._started = False
@@ -324,10 +382,12 @@ class Scheduler:
     async def async_load(self) -> None:
         data = await self._store.async_load() or {}
         runs = data.get("last_run", {})
-        self.modes = data.get("modes", [])
+        self.modes = [{"away_positions": None, **m} for m in data.get("modes", [])]
+        self.away = bool(data.get("away", False))
+        applied = data.get("applied", {})
         for group in data.get("groups", []):
             last = dt_util.parse_datetime(runs[group["id"]]) if runs.get(group["id"]) else None
-            self.runners[group["id"]] = GroupRunner(self, group, last)
+            self.runners[group["id"]] = GroupRunner(self, group, last, applied.get(group["id"]))
 
     @callback
     def save(self) -> None:
@@ -338,6 +398,7 @@ class Scheduler:
         return {
             **self.config(),
             "last_run": {gid: r.last_run.isoformat() for gid, r in self.runners.items() if r.last_run},
+            "applied": {gid: r.applied() for gid, r in self.runners.items()},
         }
 
     # ----- lifecycle -----
@@ -369,7 +430,7 @@ class Scheduler:
     # ----- reading -----
 
     def config(self) -> dict[str, Any]:
-        return {"groups": [r.group for r in self.runners.values()], "modes": self.modes}
+        return {"groups": [r.group for r in self.runners.values()], "modes": self.modes, "away": self.away}
 
     def status(self) -> dict[str, Any]:
         return {gid: r.status() for gid, r in self.runners.items()}
@@ -387,6 +448,10 @@ class Scheduler:
             if key == mode["id"] or key.casefold() == mode["name"].casefold():
                 return mode
         return None
+
+    def mode_positions(self, mode: dict[str, Any]) -> dict[str, int]:
+        """The positions of a mode now: its away version when away, if it has one."""
+        return mode[schedule.positions_key(mode, self.away)]
 
     def mode_groups(self, mode: dict[str, Any]) -> list[GroupRunner]:
         """The groups a mode applies to."""
@@ -498,7 +563,7 @@ class Scheduler:
             if old.name != group["name"] and (device := self._device(group["id"])):
                 dr.async_get(self.hass).async_update_device(device.id, name=group["name"])
         # A new group starts from now: the events before it was made are not caught up.
-        runner = GroupRunner(self, group, old.last_run if old else dt_util.now())
+        runner = GroupRunner(self, group, old.last_run if old else dt_util.now(), old.applied() if old else None)
         self.runners[group["id"]] = runner
         self._clean_modes()
         self.save()
@@ -528,6 +593,19 @@ class Scheduler:
         self.save()
         self.notify()
 
+    # ----- away -----
+
+    @callback
+    def set_away(self, away: bool) -> None:
+        """Everybody left, or somebody is back: the modes in place change version at once."""
+        if away == self.away:
+            return
+        self.away = away
+        self.save()
+        for runner in self.runners.values():
+            runner.switch_version()
+        self.notify()
+
     # ----- modes -----
 
     @callback
@@ -537,6 +615,8 @@ class Scheduler:
             raise ValueError(f"unknown mode {mode['id']!r}")
         if old is None and len(self.modes) >= MAX_MODES:
             raise ValueError(f"at most {MAX_MODES} modes")
+        if old and "away_positions" not in mode:
+            mode = {**mode, "away_positions": old["away_positions"]}  # an older card does not know about it
         covers = {gid: r.covers for gid, r in self.runners.items()}
         others = [m["name"] for m in self.modes if m is not old]
         clean = schedule.validate_mode(mode, covers, covers, others)
@@ -583,17 +663,19 @@ class Scheduler:
 
     @callback
     def capture_mode(self, mode_id: str, group_id: str | list[str] | None = None) -> dict[str, Any]:
-        """Save the current positions of the covers of the groups of a mode (or just one) in it."""
+        """Save the current positions of the covers of the groups of a mode (or just one) in its
+        version in force (the away one when away, if it has one)."""
         mode = self._mode(mode_id)
         runners = self._scoped_runners(mode, group_id)
-        positions = dict(mode["positions"])
+        key = schedule.positions_key(mode, self.away)
+        positions = dict(mode[key])
         # Without a group, only the covers already in the mode are saved (a completely empty mode takes all
         # those of its scope); with one, a group none of whose covers is in the mode takes them all.
         fill = bool(group_id) or not positions
         for runner in runners:
             current = {c: _current_position(self.hass.states.get(c)) for c in runner.covers}
             positions = schedule.capture_positions(positions, runner.covers, current, fill)
-        return self.save_mode({**mode, "positions": positions})
+        return self.save_mode({**mode, key: positions})
 
     def _scoped_runners(self, mode: dict[str, Any], group_id: str | list[str] | None) -> list[GroupRunner]:
         """The runners of a mode's scope, or only the given group(s), which must all be in that scope."""
